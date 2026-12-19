@@ -65,6 +65,31 @@ describe.skipIf(database == null)("Analytics routes with PostgreSQL", () => {
     vi.unstubAllGlobals();
   });
 
+  it("keeps login-only lifetime totals and erases just the matching archived days", async () => {
+    try {
+      await pool.query(`update stream_sessions set started_at='2020-05-01',ended_at='2020-05-03';
+        update membership_history_control set enabled=true,after_context=null;
+        insert into membership_daily_summaries(context_id,subject_key,day,chatter_login,join_count,matched_milliseconds)
+        select get_membership_context('broadcaster','stream'),'login:'||name,'2020-05-01'::date+d,name,1,1800000
+        from (select case when n=1 then 'chatter' else 'other'||n end name from generate_series(1,24)n) subjects,
+          generate_series(0,1)d`);
+      const totals = async () => {
+        const profile = await app.request("/api/private/chatters/chatter", { headers });
+        expect(profile.status).toBe(200);
+        return (await profile.json()).data.membershipTotals;
+      };
+      const before = await totals();
+      expect(before).toEqual([expect.objectContaining({ appearances: 2, matchedHours: 1 })]);
+      expect((await pool.query("select pack_membership_history(64) n")).rows[0].n).toBe(48);
+      expect(await totals()).toEqual(before);
+      await db.update(appUsers).set({ isAdmin: true }).where(eq(appUsers.twitchUserId, "chatter"));
+      const request = (await pool.query("insert into privacy_requests(request_type,subject_twitch_user_id) values('data_deletion','chatter') returning id")).rows[0];
+      expect((await app.request(`/api/internal/privacy-requests/${request.id}/complete`, { method: "POST", headers })).status).toBe(200);
+      expect((await pool.query(`select count(*)::int n,count(*) filter(where chatter_login='chatter')::int erased
+        from membership_daily_history`)).rows).toEqual([{ n: 46, erased: 0 }]);
+    } finally { await pool.query("update membership_history_control set enabled=false,after_context=null"); }
+  });
+
   it("exposes processed membership totals and erases their summary and legacy raw links", async () => {
     await pool.query(`update stream_sessions set ended_at='2026-09-05 11:00Z';
       insert into chat_membership_events(broadcaster_user_id,twitch_stream_id,chatter_user_id,chatter_login,event_type,received_at)
@@ -268,8 +293,8 @@ describe.skipIf(database == null)("Analytics routes with PostgreSQL", () => {
         const query: unknown = call[0];
         return typeof query === "string" ? query : query != null && typeof query === "object" && "text" in query ? String(query.text) : "";
       }).join("\n");
-      expect(queries).toContain("stream_activity_buckets");
-      expect(queries).not.toMatch(/chat_messages|chat_membership_events|chat_presence_|raw_irc_messages|raw_eventsub_events|stream_snapshots/);
+      expect(queries).toContain("stream_activity_history");
+      expect(queries).not.toMatch(/chat_history|chat_messages|chat_membership_events|chat_presence_|raw_irc_messages|raw_eventsub_events|stream_snapshots|stream_snapshot_history/);
     } finally {
       querySpy.mockRestore();
     }
@@ -511,6 +536,57 @@ describe.skipIf(database == null)("Analytics routes with PostgreSQL", () => {
     expect(firstPage.items).not.toContainEqual(secondPage.items[0]);
   });
 
+  it("paginates tied live and archived messages with no duplicates across the live lower bound", async () => {
+    await db.update(appUsers).set({ isAdmin: true }).where(eq(appUsers.twitchUserId, "chatter"));
+    await db.insert(chatMessages).values(Array.from({ length: 205 }, (_, i) => ({
+      twitchMessageId: "page-" + String(i).padStart(3,"0"), broadcasterUserId: "broadcaster",
+      receivedAt: new Date("2020-01-01Z")
+    })));
+    await pool.query("update chat_archive_control set enabled=true");
+    try {
+      expect((await pool.query("select pack_chat_history(101) n")).rows[0].n).toBe(101);
+    } finally { await pool.query("update chat_archive_control set enabled=false"); }
+    const ids: string[] = [];
+    for (const page of [1,2,3]) {
+      const response = await app.request(`/api/internal/messages?page=${page}`, { headers });
+      expect(response.status).toBe(200);
+      const { messages, summary } = (await response.json()).data;
+      expect(summary.messageCount).toBe(205);
+      ids.push(...messages.map((row: { messageId: string }) => row.messageId));
+    }
+    expect(ids).toEqual(Array.from({ length: 205 }, (_, i) => "page-" + String(204-i).padStart(3,"0")));
+  });
+
+  it("serves and erases packed messages across private and administrator history", async () => {
+    await db.insert(chatMessages).values([{
+      twitchMessageId: "packed", broadcasterUserId: "broadcaster", twitchStreamId: "stream",
+      chatterUserId: "chatter", chatterLogin: "chatter", rawText: "archive fixture", receivedAt: new Date("2020-01-01Z")
+    }, {
+      twitchMessageId: "recent", broadcasterUserId: "broadcaster", twitchStreamId: "stream",
+      chatterUserId: "chatter", chatterLogin: "chatter", rawText: "latest"
+    }]);
+    await pool.query("update chat_archive_control set enabled=true");
+    try {
+      expect((await pool.query("select pack_chat_history(10) n")).rows[0].n).toBe(1);
+    } finally { await pool.query("update chat_archive_control set enabled=false"); }
+    const mine = await app.request("/api/me/data", { headers });
+    expect(mine.status).toBe(200);
+    expect((await mine.json()).data).toMatchObject({
+      summary: { messageCount: 2 },
+      recentMessages: [{ messageId: "recent" }, { messageId: "packed", rawText: "archive fixture" }]
+    });
+    const stream = await app.request("/api/private/streams/stream/messages?chatter=CHATTER", { headers });
+    expect((await stream.json()).data.items.map((row: { messageId: string }) => row.messageId)).toEqual(["recent", "packed"]);
+    await db.update(appUsers).set({ isAdmin: true }).where(eq(appUsers.twitchUserId, "chatter"));
+    const search = await app.request("/api/internal/messages?q=archive", { headers });
+    expect((await search.json()).data.messages).toMatchObject([{ messageId: "packed" }]);
+    const request = (await pool.query("insert into privacy_requests(request_type,subject_twitch_user_id) values('data_deletion','chatter') returning id")).rows[0];
+    const completed = await app.request(`/api/internal/privacy-requests/${request.id}/complete`, { method: "POST", headers });
+    expect(completed.status).toBe(200);
+    expect((await pool.query("select count(*)::int n from chat_history where chatter_user_id is null and raw_text is null")).rows[0].n).toBe(2);
+    expect((await pool.query("select count(*)::int n from chat_archive_entries where raw_text='archive fixture'")).rows[0].n).toBe(0);
+  });
+
   it("filters chat by exact login and an exclusive capture-time end", async () => {
     await db.insert(chatMessages).values([
       { twitchMessageId: "match", broadcasterUserId: "broadcaster", twitchStreamId: "stream", chatterLogin: "chatter", receivedAt: firstSeen },
@@ -637,10 +713,10 @@ describe.skipIf(database == null)("Analytics routes with PostgreSQL", () => {
         return typeof query === "string" ? query : query != null && typeof query === "object" && "text" in query ? String(query.text) : "";
       }).join("\n");
       expect(queries).toContain("channel_daily_stats");
-      expect(queries).toContain('"stream_snapshots"."broadcaster_user_id" =');
-      expect(queries).toContain('"stream_snapshots"."observed_at" >=');
-      expect(queries).toContain('"stream_snapshots"."observed_at" <');
-      expect(queries).not.toMatch(/stream_activity_buckets|chat_messages|chat_membership_events|chat_presence_|raw_irc_messages|raw_eventsub_events/);
+      expect(queries).toContain('"stream_snapshot_history"."broadcaster_user_id" =');
+      expect(queries).toContain('"stream_snapshot_history"."observed_at" >=');
+      expect(queries).toContain('"stream_snapshot_history"."observed_at" <');
+      expect(queries).not.toMatch(/stream_activity_history|channel_activity_history|stream_activity_buckets|chat_history|chat_messages|chat_membership_events|chat_presence_|raw_irc_messages|raw_eventsub_events/);
     } finally {
       querySpy.mockRestore();
       vi.useRealTimers();
@@ -779,6 +855,36 @@ describe.skipIf(database == null)("Analytics routes with PostgreSQL", () => {
     expect(firstPage.items).not.toContainEqual(secondPage.items[0]);
     expect(JSON.stringify([firstPage, secondPage])).not.toMatch(/other-channel-stream|99999/);
     expect((await app.request(`/api/channels/channel/${kind}?page=0`)).status).toBe(400);
+  });
+
+  it("serves identical stream and channel pages across both storage tiers", async () => {
+    await pool.query(`update stream_sessions set started_at='2020-05-01',ended_at='2020-05-02';
+      insert into stream_snapshots(twitch_stream_id,broadcaster_user_id,observed_at,viewer_count,title,category_name)
+      select encode_external_key('stream'),encode_external_key('broadcaster'),'2020-05-01'::timestamptz+n*interval '1 minute',n,
+        case when n=1 then 'First' end,case when n=1 then 'Category' end from generate_series(1,55)n;
+      insert into stream_activity_buckets(twitch_stream_id,bucket_start,bucket_minutes,message_count,event_counts)
+      select encode_external_key('stream'),'2020-05-01'::timestamptz+n*interval '1 minute',1,n,'{"original":2}' from generate_series(1,55)n`);
+    const pages = async () => {
+      const result = [];
+      for (const prefix of ["/api/channels/channel", "/api/streams/stream"]) {
+        for (const path of ["observations", "observations?page=2", "buckets", "buckets?page=2"]) {
+          const response = await app.request(`${prefix}/${path}`);
+          expect(response.status).toBe(200);
+          const data = (await response.json()).data;
+          expect(data.items).toHaveLength(path.includes("?") ? 5 : 50);
+          if (path.startsWith("observations")) expect(data.items[0]).toMatchObject({ title: "First", categoryName: "Category" });
+          result.push(data);
+        }
+      }
+      return result;
+    };
+    const before = await pages();
+    try {
+      await pool.query("update stream_history_control set enabled=true,after_stream=null");
+      expect((await pool.query("select pack_stream_history('viewers',32) v,pack_stream_history('activity',32) a")).rows)
+        .toEqual([{ v: 53, a: 55 }]);
+      expect(await pages()).toEqual(before);
+    } finally { await pool.query("update stream_history_control set enabled=false,after_stream=null"); }
   });
 
   it("keeps fallback metadata attached to the correct channel session", async () => {

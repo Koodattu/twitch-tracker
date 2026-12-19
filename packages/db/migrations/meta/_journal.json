@@ -260,6 +260,34 @@
       "when": 1793980801000,
       "tag": "0036_payload_delete_lock_order",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797688800000,
+      "tag": "0037_chat_archive",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797692400000,
+      "tag": "0038_closed_stream_history",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1797696000000,
+      "tag": "0039_membership_history",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1797699600000,
+      "tag": "0040_group_wire_expiry",
+      "breakpoints": true
     }
   ]
 }

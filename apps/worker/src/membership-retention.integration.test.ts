@@ -122,6 +122,39 @@ describe.skipIf(database == null)("Daily membership retention", () => {
     expect(next).not.toBe(first);
   });
 
+  it("reopens login-only days for late evidence without double counting finalized duration", async () => {
+    try {
+      await pool.query(`update membership_history_control set enabled=true,scheduled=true,after_context=null;
+        insert into membership_daily_summaries(context_id,subject_key,day,chatter_login,join_count,estimated_milliseconds,
+          first_observed_at,last_observed_at,community_event_count,community_first_at,community_last_at)
+        select get_membership_context('channel','stream'),'login:'||name,'2020-01-01',name,1,1200,
+          '2020-01-01 20:30:00.123456Z','2020-01-01 21:00Z',1,'2020-01-01 20:30Z','2020-01-01 21:00Z'
+        from (select case when n=1 then 'person' else 'other'||n end name from generate_series(1,270)n) subjects`);
+      const history = async () => (await pool.query("select to_jsonb(d)::text from membership_daily_history d order by subject_key")).rows;
+      const before = await history();
+      const claim = { windowStart: new Date("2020-01-01"), windowEnd: new Date("2020-01-03") } as Parameters<typeof readCommunityPresence>[1];
+      const presence = await readCommunityPresence(db, claim);
+      const pack = async () => (await pool.query("select pack_membership_history(32,true) n")).rows[0].n;
+      expect(await pack()).toBe(270);
+      expect(await history()).toEqual(before);
+      expect(await readCommunityPresence(db, claim)).toEqual(presence);
+      await expect(pool.query("insert into membership_daily_summaries select (items[1]).* from membership_history_blocks limit 1"))
+        .rejects.toMatchObject({ code: "23505" });
+      await add("join","2020-01-01 22:00Z",null,null);
+      expect(await pack()).toBe(0);
+      expect((await pool.query("select count(*)::int n from membership_history_blocks")).rows[0].n).toBe(0);
+      expect(await history()).toEqual(before);
+      await rollupExpiredMembership(db);
+      expect((await pool.query("select join_count,estimated_milliseconds::int ms from membership_daily_history where chatter_login='person'")).rows)
+        .toEqual([{ join_count: 2, ms: 1200 }]);
+      const updated = await history();
+      expect(await pack()).toBe(270);
+      await pool.query("update membership_history_control set enabled=false,scheduled=false");
+      expect((await pool.query("select open_membership_history() n")).rows[0].n).toBe(270);
+      expect(await history()).toEqual(updated);
+    } finally { await pool.query("update membership_history_control set enabled=false,scheduled=false,after_context=null"); }
+  });
+
   it("counts late evidence without adding time overlapping finalized history", async () => {
     await add("join","2020-01-01 23:00Z");
     await add("part","2020-01-02 01:00Z");
@@ -179,6 +212,37 @@ describe.skipIf(database == null)("Daily membership retention", () => {
     expect((await pool.query("select read_raw_irc_line(raw_line,payload_block_id,payload_position) line from raw_irc_records where id=$1",[raw[2].id])).rows[0].line).toBe(':person PRIVMSG #channel :keep this message');
     expect((await pool.query("select count(*)::int n from raw_irc_payload_blocks b cross join lateral unnest(b.lines) line where b.id=(select payload_block_id from raw_irc_records where id=$1) and line is null",[raw[2].id])).rows[0].n).toBe(2);
     await expect(pool.query("select expire_membership_wire_batch(now(),5000)")).rejects.toThrow("Seven complete days");
+  });
+
+  it("groups new wire by expiry policy without changing attribution, redaction or retained lines", async () => {
+    await pool.query("truncate raw_irc_records,raw_irc_payload_blocks cascade");
+    try {
+      await pool.query(`update wire_compaction_control set grouped=true;
+        insert into raw_irc_records(raw_line,parsed_command,processing_status,received_at)
+        select case n%4 when 1 then ':member JOIN #channel' when 2 then '@source-room-id=1 :shared'
+          when 3 then ':notice' else '@id=2 :Terve 😀' end||n,
+          case n%4 when 1 then '!JOIN' when 3 then '!NOTICE' else '' end,'processed','2020-05-01'
+        from generate_series(1,2700)n`);
+      const history = async () => (await pool.query(`select id,parsed_command,
+        read_raw_irc_line(raw_line,payload_block_id,payload_position) as line from raw_irc_records order by id`)).rows;
+      const before = await history();
+      const pack = async () => (await pool.query("select compact_raw_irc_window('2020-05-02') n")).rows[0].n;
+      expect(await pack()).toBe(2560);
+      expect(await pack()).toBe(140);
+      expect(await pack()).toBe(0);
+      expect(await history()).toEqual(before);
+      const mixed = await pool.query(`select payload_block_id from raw_irc_records group by payload_block_id
+        having count(distinct parsed_command)>1 or count(*)>256`);
+      expect(mixed.rows).toHaveLength(0);
+      expect((await pool.query("select count(*)::int n from raw_irc_records where unrelayed_source")).rows[0].n).toBe(675);
+      expect(await expireMembershipWire(db)).toBe(500);
+      expect(await expireMembershipWire(db)).toBe(175);
+      const retained = before.filter(row => row.parsed_command !== "!JOIN");
+      expect(await history()).toEqual(retained);
+      const erased = retained[0];
+      await pool.query("update raw_irc_records set raw_line='[redacted]' where id=$1", [erased.id]);
+      expect((await pool.query("select count(*)::int n from raw_irc_payload_blocks where $1=any(lines)", [erased.line])).rows[0].n).toBe(0);
+    } finally { await pool.query("update wire_compaction_control set grouped=false"); }
   });
 
   it("rolls back totals and deletion together and preserves legacy privacy links", async () => {

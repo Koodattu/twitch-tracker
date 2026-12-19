@@ -1,4 +1,4 @@
-import { streamSnapshots } from "@twitch-tracker/db";
+import { streamSnapshotHistory as streamSnapshots } from "@twitch-tracker/db";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 
@@ -12,9 +12,9 @@ export function detailPage<T>(items: T[], page: number) {
 export const viewerObservationFields = {
   id: streamSnapshots.id, observedAt: streamSnapshots.observedAt, viewerCount: streamSnapshots.viewerCount,
   title: sql<string | null>`coalesce(${streamSnapshots.title}, (select metadata.title from stream_snapshots metadata
-    where metadata.twitch_stream_id = stream_snapshots.twitch_stream_id and metadata.title is not null
-      and metadata.observed_at <= stream_snapshots.observed_at order by metadata.observed_at desc, metadata.id desc limit 1))`,
+    where metadata.twitch_stream_id = stream_snapshot_history.twitch_stream_id and metadata.title is not null
+      and metadata.observed_at <= stream_snapshot_history.observed_at order by metadata.observed_at desc, metadata.id desc limit 1))`,
   categoryName: sql<string | null>`coalesce(${streamSnapshots.categoryName}, (select metadata.category_name from stream_snapshots metadata
-    where metadata.twitch_stream_id = stream_snapshots.twitch_stream_id and metadata.title is not null
-      and metadata.observed_at <= stream_snapshots.observed_at order by metadata.observed_at desc, metadata.id desc limit 1))`
+    where metadata.twitch_stream_id = stream_snapshot_history.twitch_stream_id and metadata.title is not null
+      and metadata.observed_at <= stream_snapshot_history.observed_at order by metadata.observed_at desc, metadata.id desc limit 1))`
 };

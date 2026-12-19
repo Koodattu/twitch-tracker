@@ -22,6 +22,35 @@ describe.skipIf(database == null)("Aggregation boundaries with PostgreSQL", () =
   beforeEach(async () => { await pool.query("truncate table twitch_users, ingestion_runs cascade"); });
   afterAll(async () => { await pool.end(); });
 
+  it("reopens archived resolutions for a repair and keeps unrelated bucket fields", async () => {
+    await db.transaction(async tx => {
+      await tx.execute(sql`insert into twitch_users(twitch_user_id,login) values ('channel','channel')`);
+      await tx.execute(sql`insert into stream_sessions(twitch_stream_id,broadcaster_user_id,started_at,ended_at)
+        values ('stream','channel','2020-05-01','2020-05-02')`);
+      await tx.execute(sql`insert into stream_snapshots(twitch_stream_id,broadcaster_user_id,observed_at,viewer_count)
+        select encode_external_key('stream'),encode_external_key('channel'),
+          '2020-05-01'::timestamptz+n*interval '1 second',n from generate_series(1,11)n`);
+      await tx.execute(sql`insert into stream_activity_buckets(twitch_stream_id,bucket_start,bucket_minutes,join_count,event_counts,created_at)
+        values (encode_external_key('stream'),'2020-05-01',15,8,'{"original":1}','2020-05-03')`);
+      await tx.execute(sql`update stream_history_control set enabled=true,after_stream=null`);
+      const packed = await tx.execute(sql`select pack_stream_history('viewers',32) v,pack_stream_history('activity',32) a`);
+      expect(packed.rows).toEqual([{ v: 10, a: 1 }]);
+      await runAggregationLoop({
+        config: loadConfig({ DATABASE_URL: testDatabaseUrl, SESSION_SECRET: "s".repeat(48), AGGREGATION_BUCKET_MINUTES: "5" }),
+        db: tx as unknown as DbClient, rest: new DisabledHelixAdapter(), workerName: "test-worker",
+        abortSignal: new AbortController().signal
+      });
+      const result = await tx.execute(sql`select bucket_minutes,viewer_count_avg,join_count,event_counts,created_at='2020-05-03' original
+        from stream_activity_history order by bucket_minutes`);
+      expect(result.rows).toEqual([
+        expect.objectContaining({ bucket_minutes: 5, viewer_count_avg: 6 }),
+        { bucket_minutes: 15, viewer_count_avg: 6, join_count: 8, event_counts: { original: 1 }, original: true }
+      ]);
+      expect((await tx.execute(sql`select viewer_count_avg from channel_daily_stats`)).rows).toEqual([{ viewer_count_avg: 6 }]);
+      await tx.execute(sql`update stream_history_control set enabled=false,after_stream=null`);
+    });
+  });
+
   it.each([
     { name: "keeps complete buckets and UTC days at the rolling cutoff", hours: 48, repaired: true },
     { name: "repairs historical aggregates beyond the rolling window once", hours: 96, repaired: false }

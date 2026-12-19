@@ -12,7 +12,7 @@ export async function readCommunityPresence(db: Pick<DbClient, "execute">, claim
       -- Deduplicate compact identities before decoding: repeated messages add no
       -- evidence, but different IDs on the same login/day must remain ambiguous.
       select lower(chatter_login) as login, (received_at at time zone 'UTC')::date as day, chatter_user_id as id
-      from chat_messages where received_at >= ${claim.windowStart} and received_at < ${claim.windowEnd}
+      from chat_history where received_at >= ${claim.windowStart} and received_at < ${claim.windowEnd}
         and chatter_login is not null and chatter_user_id is not null
       union
       select lower(chatter_login), (observed_at at time zone 'UTC')::date, encode_external_key(chatter_user_id)
@@ -40,7 +40,7 @@ export async function readCommunityPresence(db: Pick<DbClient, "execute">, claim
       union all
       select coalesce(d.chatter_user_id,i.id),c.broadcaster_user_id,d.community_first_at,d.community_last_at,
         d.community_event_count::bigint,d.chatter_user_id is null and i.id is not null,false
-      from membership_daily_summaries d join membership_event_contexts c on c.id=d.context_id
+      from membership_daily_history d join membership_event_contexts c on c.id=d.context_id
       join stream_sessions s on s.twitch_stream_id=c.twitch_stream_id and s.broadcaster_user_id=c.broadcaster_user_id
       left join identities i on d.chatter_user_id is null and i.login=lower(d.chatter_login) and i.day=d.day
       where d.day >= (${claim.windowStart}::timestamptz at time zone 'UTC')::date

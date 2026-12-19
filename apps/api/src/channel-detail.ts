@@ -1,4 +1,4 @@
-import { channelDailyStats, streamActivityBuckets, streamSessions, streamSnapshots, type DbClient } from "@twitch-tracker/db";
+import { channelDailyStats, channelActivityHistory as streamActivityBuckets, streamSessions, streamSnapshotHistory as streamSnapshots, type DbClient } from "@twitch-tracker/db";
 import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { earliestChannelPeriodEnd, isChannelDay } from "@twitch-tracker/shared";
@@ -93,8 +93,8 @@ export async function getChannelDetail(db: DbClient, broadcasterId: string, kind
       viewerCountMax: streamActivityBuckets.viewerCountMax, messageCount: streamActivityBuckets.messageCount,
       activeChatterCount: streamActivityBuckets.activeChatterCount, joinCount: streamActivityBuckets.joinCount,
       partCount: streamActivityBuckets.partCount, eventCounts: streamActivityBuckets.eventCounts
-    }).from(streamActivityBuckets).innerJoin(streamSessions, eq(streamActivityBuckets.twitchStreamId, streamSessions.storageKey))
-      .where(eq(streamSessions.broadcasterUserId, broadcasterId))
-      .orderBy(desc(streamActivityBuckets.bucketStart), desc(streamSessions.twitchStreamId), desc(streamActivityBuckets.bucketMinutes)).limit(limit).offset(offset), page);
+    }).from(streamActivityBuckets)
+      .where(eq(streamActivityBuckets.broadcasterUserId, broadcasterId))
+      .orderBy(desc(streamActivityBuckets.bucketStart), desc(streamActivityBuckets.streamLabel), desc(streamActivityBuckets.bucketMinutes)).limit(limit).offset(offset), page);
   }
 }

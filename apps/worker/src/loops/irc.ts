@@ -296,7 +296,7 @@ const isAuthenticationFailureNotice = (message: ParsedIrcMessage) =>
   message.command === "NOTICE"
     && (message.trailing ?? "").toLowerCase().includes("authentication failed");
 
-const persistRawIrcMessage = async (db: DbClient, botAccountId: string, botLogin: string, message: ParsedIrcMessage, connectionId: string) => {
+export const persistRawIrcMessage = async (db: DbClient, botAccountId: string, botLogin: string, message: ParsedIrcMessage, connectionId: string) => {
   const channelLogin = getChannelLogin(message);
 
   if (message.command === "JOIN" || message.command === "PART") {
@@ -321,6 +321,9 @@ const persistRawIrcMessage = async (db: DbClient, botAccountId: string, botLogin
     return;
   }
 
+  // Timestamp the observation before any database wait. A queued write
+  // must not move the message into a later activity bucket.
+  const receivedAt = new Date();
   const [raw] = await db
     .insert(rawIrcMessages)
     .values({
@@ -329,7 +332,7 @@ const persistRawIrcMessage = async (db: DbClient, botAccountId: string, botLogin
       // The wire line already contains the IRCv3 tags verbatim.
       tags: {},
       contextId: sql`get_raw_irc_context(${channelLogin}, ${botAccountId}::uuid, null)`,
-      receivedAt: new Date(),
+      receivedAt,
       processingStatus: "processed"
     })
     .returning({ id: rawIrcMessages.id });
@@ -339,15 +342,16 @@ const persistRawIrcMessage = async (db: DbClient, botAccountId: string, botLogin
   }
 
   if (message.command === "PRIVMSG") {
-    await persistChatMessage(db, botAccountId, message, raw.id, channelLogin);
+    await persistChatMessage(db, botAccountId, message, raw.id, channelLogin, receivedAt);
   }
 
-  if (message.command === "CLEARMSG") {
-    await markDeletedChatMessage(db, message);
-  }
-
-  if (message.command === "CLEARCHAT") {
-    await markClearedChatMessages(db, message, channelLogin);
+  if (message.command === "CLEARMSG" || message.command === "CLEARCHAT") {
+    await db.transaction(async tx => {
+      // Obtain the moderation statement's snapshot after any pending transfer.
+      await tx.execute(sql`lock table chat_message_records in row exclusive mode`);
+      if (message.command === "CLEARMSG") await markDeletedChatMessage(tx, message);
+      else await markClearedChatMessages(tx, message, channelLogin);
+    });
   }
 
   if (message.command === "USERNOTICE") {
@@ -371,7 +375,8 @@ const persistChatMessage = async (
   botAccountId: string,
   message: ParsedIrcMessage,
   rawIrcMessageId: string,
-  channelLogin: string | null
+  channelLogin: string | null,
+  receivedAt: Date
 ) => {
   const broadcaster = await findUserByLogin(db, channelLogin);
   if (broadcaster == null) {
@@ -404,7 +409,6 @@ const persistChatMessage = async (
   const currentStream = await findCurrentStream(db, broadcaster.twitchUserId);
   const messageId = message.tags.id ?? rawIrcMessageId;
   const sentAt = parseTmiTimestamp(message.tags["tmi-sent-ts"]);
-  const receivedAt = new Date();
 
   await db
     .insert(chatMessages)
@@ -520,7 +524,7 @@ const touchAssignmentActivity = async (
   });
 };
 
-const markDeletedChatMessage = async (db: DbClient, message: ParsedIrcMessage) => {
+const markDeletedChatMessage = async (db: Pick<DbClient, "execute">, message: ParsedIrcMessage) => {
   const targetMessageId = message.tags["target-msg-id"];
   if (targetMessageId == null || targetMessageId === "") {
     return;
@@ -528,13 +532,17 @@ const markDeletedChatMessage = async (db: DbClient, message: ParsedIrcMessage) =
 
   const deletedAt = parseTmiTimestamp(message.tags["tmi-sent-ts"]) ?? new Date();
   await db.execute(sql`
+    with archived as (
+      update chat_archive_entries set deleted_at = ${deletedAt}, updated_at = now()
+      where twitch_message_id = encode_chat_message_id(${targetMessageId})
+    )
     update chat_message_records set deleted_at = ${deletedAt},
       updated_at = ${new Date()}
     where twitch_message_id = encode_chat_message_id(${targetMessageId})
   `);
 };
 
-const markClearedChatMessages = async (db: DbClient, message: ParsedIrcMessage, channelLogin: string | null) => {
+const markClearedChatMessages = async (db: Pick<DbClient, "select" | "execute">, message: ParsedIrcMessage, channelLogin: string | null) => {
   const broadcaster = await findUserByLogin(db, channelLogin);
   if (broadcaster == null) {
     return;
@@ -548,6 +556,14 @@ const markClearedChatMessages = async (db: DbClient, message: ParsedIrcMessage, 
   const clearedAt = parseTmiTimestamp(message.tags["tmi-sent-ts"]) ?? new Date();
   const targetUserId = message.tags["target-user-id"];
   await db.execute(sql`
+    with archived as (
+      update chat_archive_entries e set cleared_at = ${clearedAt}, updated_at = now()
+      from chat_archive_blocks b where b.id=e.block_id
+        and b.broadcaster_user_id = encode_external_key(${broadcaster.twitchUserId})
+        and b.twitch_stream_id = encode_external_key(${currentStream.twitchStreamId})
+        and e.received_at <= ${clearedAt}
+        and (${targetUserId ?? null}::text is null or e.chatter_user_id = encode_external_key(${targetUserId ?? null}))
+    )
     update chat_message_records
     set cleared_at = ${clearedAt},
         updated_at = now()
@@ -668,7 +684,7 @@ const isAssignmentBlockingNotice = (msgId: string) => {
   return ["msg_banned", "msg_channel_blocked", "msg_channel_suspended", "tos_ban"].includes(msgId);
 };
 
-const findUserByLogin = async (db: DbClient, login: string | null) => {
+const findUserByLogin = async (db: Pick<DbClient, "select">, login: string | null) => {
   if (login == null) {
     return null;
   }
@@ -682,7 +698,7 @@ const findUserByLogin = async (db: DbClient, login: string | null) => {
   return user ?? null;
 };
 
-const findCurrentStream = async (db: DbClient, broadcasterUserId: string) => {
+const findCurrentStream = async (db: Pick<DbClient, "select">, broadcasterUserId: string) => {
   const [stream] = await db
     .select({ twitchStreamId: streamSessions.twitchStreamId })
     .from(streamSessions)

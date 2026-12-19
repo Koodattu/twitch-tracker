@@ -31,11 +31,31 @@ export const runAggregationLoop = (context: WorkerContext) => {
   });
 };
 
+type BucketContext = { db: Pick<WorkerContext["db"], "execute"> };
+
 const rollupBuckets = async (context: WorkerContext, bucketMinutes: number, lookbackHours: number) => {
-  await rollupStreamViewerBuckets(context, bucketMinutes, lookbackHours);
-  await rollupStreamMessageBuckets(context, bucketMinutes, lookbackHours);
-  await rollupStreamMembershipBuckets(context, bucketMinutes, lookbackHours);
-  await rollupStreamEventBuckets(context, bucketMinutes, lookbackHours);
+  const run = async (target: BucketContext) => {
+    await rollupStreamViewerBuckets(target, bucketMinutes, lookbackHours);
+    await rollupStreamMessageBuckets(target, bucketMinutes, lookbackHours);
+    await rollupStreamMembershipBuckets(target, bucketMinutes, lookbackHours);
+    await rollupStreamEventBuckets(target, bucketMinutes, lookbackHours);
+  };
+  // No bucket in a normal rolling window can overlap the seven-day archive cutoff.
+  if (lookbackHours * 60 + bucketMinutes <= 7 * 24 * 60) return run(context);
+
+  for (;;) {
+    const complete = await context.db.transaction(async db => {
+      const result = await db.execute<{ moved: number }>(sql`
+        select open_stream_history('activity', ${bucketMinutes},
+          date_bin(make_interval(mins => ${bucketMinutes}), now() - make_interval(hours => ${lookbackHours}), timestamptz '1970-01-01')) as moved
+      `);
+      if (result.rows[0]!.moved > 0) return false;
+      // The final transaction holds the control row until all four updates finish.
+      await run({ db });
+      return true;
+    });
+    if (complete) return;
+  }
 };
 
 const rollupDays = async (context: WorkerContext, lookbackHours: number) => {
@@ -55,9 +75,9 @@ const repairHistoricalBoundaries = async (context: WorkerContext, bucketMinutes:
       select greatest(1, ceil(extract(epoch from (now() - min(first_at))) / 3600) + 1)::int as lookback_hours
       from (
         select min(started_at) as first_at from stream_sessions
-        union all select min(observed_at) from stream_snapshots
-        union all select min(coalesce(sent_at, received_at)) from chat_messages
-        union all select min(received_at) from chat_messages
+        union all select min(observed_at) from stream_snapshot_history
+        union all select min(coalesce(sent_at, received_at)) from chat_history
+        union all select min(received_at) from chat_history
         union all select min(coalesce(event_at, received_at)) from chat_membership_events
         union all select min(occurred_at) from channel_events
       ) as sources
@@ -65,6 +85,7 @@ const repairHistoricalBoundaries = async (context: WorkerContext, bucketMinutes:
     const lookbackHours = rows[0]!.lookback_hours;
     const resolutions = await context.db.execute<{ bucket_minutes: number }>(sql`
       select bucket_minutes from stream_activity_buckets
+      union select bucket_minutes from activity_history_blocks
       union select ${bucketMinutes}::int
     `);
     for (const resolution of resolutions.rows) {
@@ -72,10 +93,10 @@ const repairHistoricalBoundaries = async (context: WorkerContext, bucketMinutes:
     }
     await rollupDays(context, lookbackHours);
     return { lookbackHours, bucketMinutes: resolutions.rows.map((row) => row.bucket_minutes) };
-  });
+  }, () => true); // This success row is the durable repair marker and must never be sampled out.
 };
 
-const rollupStreamViewerBuckets = async (context: WorkerContext, bucketMinutes: number, lookbackHours: number) => {
+const rollupStreamViewerBuckets = async (context: BucketContext, bucketMinutes: number, lookbackHours: number) => {
   await context.db.execute(sql`
     insert into stream_activity_buckets (
       twitch_stream_id,
@@ -94,9 +115,8 @@ const rollupStreamViewerBuckets = async (context: WorkerContext, bucketMinutes: 
       max(viewer_count)::int as viewer_count_max,
       round(avg(viewer_count))::int as viewer_count_avg,
       now() as updated_at
-    from stream_snapshots
-    where observed_at >= date_bin(make_interval(mins => ${bucketMinutes}), now() - make_interval(hours => ${lookbackHours}), timestamptz '1970-01-01')
-      and viewer_count is not null
+    from viewer_samples_since(date_bin(make_interval(mins => ${bucketMinutes}), now() - make_interval(hours => ${lookbackHours}), timestamptz '1970-01-01'))
+    where viewer_count is not null
     group by twitch_stream_id, bucket_start
     on conflict (twitch_stream_id, bucket_start, bucket_minutes) do update set
       viewer_count_min = excluded.viewer_count_min,
@@ -115,7 +135,7 @@ const rollupStreamViewerBuckets = async (context: WorkerContext, bucketMinutes: 
   `);
 };
 
-const rollupStreamMessageBuckets = async (context: WorkerContext, bucketMinutes: number, lookbackHours: number) => {
+const rollupStreamMessageBuckets = async (context: BucketContext, bucketMinutes: number, lookbackHours: number) => {
   await context.db.execute(sql`
     insert into stream_activity_buckets (
       twitch_stream_id,
@@ -132,7 +152,7 @@ const rollupStreamMessageBuckets = async (context: WorkerContext, bucketMinutes:
       count(*)::int as message_count,
       count(distinct chatter_user_id)::int as active_chatter_count,
       now() as updated_at
-    from chat_messages
+    from chat_history
     where twitch_stream_id is not null
       and coalesce(sent_at, received_at) >= date_bin(make_interval(mins => ${bucketMinutes}), now() - make_interval(hours => ${lookbackHours}), timestamptz '1970-01-01')
     group by twitch_stream_id, bucket_start
@@ -150,7 +170,7 @@ const rollupStreamMessageBuckets = async (context: WorkerContext, bucketMinutes:
   `);
 };
 
-const rollupStreamMembershipBuckets = async (context: WorkerContext, bucketMinutes: number, lookbackHours: number) => {
+const rollupStreamMembershipBuckets = async (context: BucketContext, bucketMinutes: number, lookbackHours: number) => {
   await context.db.execute(sql`
     insert into stream_activity_buckets (
       twitch_stream_id,
@@ -185,7 +205,7 @@ const rollupStreamMembershipBuckets = async (context: WorkerContext, bucketMinut
   `);
 };
 
-const rollupStreamEventBuckets = async (context: WorkerContext, bucketMinutes: number, lookbackHours: number) => {
+const rollupStreamEventBuckets = async (context: BucketContext, bucketMinutes: number, lookbackHours: number) => {
   await context.db.execute(sql`
     with event_counts as (
       select
@@ -271,9 +291,8 @@ const rollupChannelDailyViewers = async (context: WorkerContext, lookbackHours: 
       max(viewer_count)::int as viewer_count_max,
       round(avg(viewer_count))::int as viewer_count_avg,
       now() as updated_at
-    from stream_snapshots
-    where observed_at >= date_trunc('day', now() - make_interval(hours => ${lookbackHours}), 'UTC')
-      and viewer_count is not null
+    from viewer_samples_since(date_trunc('day', now() - make_interval(hours => ${lookbackHours}), 'UTC'))
+    where viewer_count is not null
     group by broadcaster_user_id, day
     on conflict (broadcaster_user_id, day) do update set
       viewer_count_max = excluded.viewer_count_max,
@@ -306,7 +325,7 @@ const rollupChannelDailyMessages = async (context: WorkerContext, lookbackHours:
       0 as live_seconds,
       count(*)::int as message_count,
       now() as updated_at
-    from chat_messages
+    from chat_history
     where received_at >= date_trunc('day', now() - make_interval(hours => ${lookbackHours}), 'UTC')
     group by broadcaster_user_id, day
     on conflict (broadcaster_user_id, day) do update set
@@ -335,7 +354,7 @@ const rollupChatterDaily = async (context: WorkerContext, lookbackHours: number)
       count(distinct date_trunc('minute', received_at))::int as active_minutes,
       jsonb_build_object('source', 'chat_messages') as summary,
       now() as updated_at
-    from chat_messages
+    from chat_history
     where chatter_user_id is not null
       and received_at >= date_trunc('day', now() - make_interval(hours => ${lookbackHours}), 'UTC')
     group by chatter_user_id, day

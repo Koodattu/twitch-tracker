@@ -21,7 +21,7 @@ export async function readCommunityInput(db: DbClient, claim: CommunityBuildClai
             coalesce(m.unrelayed_source, r.unrelayed_source,
               r.raw_line like '@%' and split_part(r.raw_line, ' ', 1) !~ '(?:^@|;)source-room-id=[^;]+')
           ) as known_source
-        from chat_messages m
+        from chat_history m
         left join stream_sessions s on s.storage_key = m.twitch_stream_id and encode_external_key(s.broadcaster_user_id) = m.broadcaster_user_id
         left join raw_irc_messages r on r.id = m.raw_irc_message_id and m.shared_chat_source_channel_id is null
         where m.received_at >= ${claim.windowStart} and m.received_at < ${claim.windowEnd}

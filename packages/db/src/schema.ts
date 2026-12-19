@@ -3,7 +3,7 @@ import { compactMessageId, membershipKeyStorage } from "./compact-types.js";
 import { compactJson, compactLabel } from "./compact-metadata.js";
 import { compactExternalKey } from "./compact-external-key.js";
 import type { CommunityGraph, CommunityCoverage, CommunityBuildStatus } from "@twitch-tracker/shared";
-import { bigint, check, smallint, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid, boolean } from "drizzle-orm/pg-core";
+import { bigint, check, smallint, index, integer, jsonb, pgEnum, pgTable, pgView, primaryKey, text, timestamp, unique, uniqueIndex, uuid, boolean } from "drizzle-orm/pg-core";
 
 export const appModeEnum = pgEnum("app_mode", ["local", "private_mvp", "production"]);
 export const assignmentStatusEnum = pgEnum("assignment_status", ["desired", "joining", "joined", "leaving", "left", "failed"]);
@@ -102,7 +102,7 @@ export const streamSessions = pgTable("stream_sessions", {
   startedAtIdx: index("stream_sessions_started_at_idx").on(table.startedAt)
 }));
 
-export const streamSnapshots = pgTable("stream_snapshots", {
+const viewerColumns = () => ({
   id: uuid("id").defaultRandom().primaryKey(),
   twitchStreamId: compactExternalKey("twitch_stream_id").notNull().references(() => streamSessions.storageKey),
   broadcasterUserId: compactExternalKey("broadcaster_user_id").notNull().references(() => twitchUsers.storageKey),
@@ -116,7 +116,10 @@ export const streamSnapshots = pgTable("stream_snapshots", {
   thumbnailUrl: text("thumbnail_url"),
   sourceRunId: uuid("source_run_id"),
   ...recordTimestamps("observed_at")
-}, (table) => ({
+});
+
+export const streamSnapshotHistory = pgView("stream_snapshot_history", viewerColumns()).existing();
+export const streamSnapshots = pgTable("stream_snapshots", viewerColumns(), (table) => ({
   streamObservedIdx: index("stream_snapshots_stream_observed_idx").on(table.twitchStreamId, table.observedAt),
   broadcasterObservedIdx: index("stream_snapshots_broadcaster_observed_idx").on(table.broadcasterUserId, table.observedAt)
 }));
@@ -300,7 +303,7 @@ export const eventsubSubscriptions = pgTable("eventsub_subscriptions", {
   desiredIdentityIdx: uniqueIndex("eventsub_subscriptions_desired_identity_idx").on(table.eventType, table.eventVersion, table.conditionKey, table.callbackUrl)
 }));
 
-export const chatMessages = pgTable("chat_messages", {
+const chatColumns = () => ({
   twitchMessageId: compactMessageId("twitch_message_id").primaryKey(),
   broadcasterUserId: compactExternalKey("broadcaster_user_id").notNull().references(() => twitchUsers.storageKey),
   twitchStreamId: compactExternalKey("twitch_stream_id").references(() => streamSessions.storageKey),
@@ -321,10 +324,14 @@ export const chatMessages = pgTable("chat_messages", {
   rawIrcMessageId: uuid("raw_irc_message_id").references(() => rawIrcMessages.id),
   rawEventsubEventId: uuid("raw_eventsub_event_id").references(() => rawEventsubEvents.id),
   ...recordTimestamps("received_at")
-}, (table) => ({
+});
+
+// Use chatHistory for reads. The writable view is for ingestion and wire expiry.
+export const chatHistory = pgView("chat_history", chatColumns()).existing();
+export const chatMessages = pgTable("chat_messages", chatColumns(), (table) => ({
   receivedIdx: index("chat_messages_received_idx").on(table.receivedAt),
   streamReceivedIdx: index("chat_messages_stream_received_idx").on(table.twitchStreamId, table.receivedAt),
-  channelReceivedIdx: index("chat_messages_channel_received_idx").on(table.broadcasterUserId, table.receivedAt),
+  channelIdx: index("chat_messages_channel_idx").on(table.broadcasterUserId),
   chatterReceivedIdx: index("chat_messages_chatter_received_idx").on(table.chatterUserId, table.receivedAt),
   eventTimeBrin: index("chat_messages_event_time_brin").using("brin", sql`coalesce(${table.sentAt}, ${table.receivedAt})`).with({ pages_per_range: 32, autosummarize: true }),
   badgesEncoding: check("chat_badges_encoding", sql`decode_compact_json(${table.badges}) is not null`),
@@ -437,7 +444,7 @@ export const raids = pgTable("raids", {
   rawEventsubEventIdx: uniqueIndex("raids_raw_eventsub_event_idx").on(table.rawEventsubEventId)
 }));
 
-export const streamActivityBuckets = pgTable("stream_activity_buckets", {
+const activityColumns = () => ({
   twitchStreamId: compactExternalKey("twitch_stream_id").notNull().references(() => streamSessions.storageKey),
   bucketStart: timestamp("bucket_start", { withTimezone: true }).notNull(),
   bucketMinutes: integer("bucket_minutes").notNull(),
@@ -450,7 +457,15 @@ export const streamActivityBuckets = pgTable("stream_activity_buckets", {
   activeChatterCount: integer("active_chatter_count"),
   eventCounts: jsonb("event_counts").$type<Record<string, number>>().default({}).notNull(),
   ...timestamps
-}, (table) => ({
+});
+
+export const channelActivityHistory = pgView("channel_activity_history", {
+  ...activityColumns(),
+  broadcasterUserId: text("broadcaster_user_id").notNull(),
+  streamLabel: text("stream_label").notNull()
+}).existing();
+export const streamActivityHistory = pgView("stream_activity_history", activityColumns()).existing();
+export const streamActivityBuckets = pgTable("stream_activity_buckets", activityColumns(), (table) => ({
   pk: primaryKey({ columns: [table.twitchStreamId, table.bucketStart, table.bucketMinutes] })
 }));
 

@@ -6,7 +6,7 @@ import {
   appUsers,
   chatAssignments,
   chatMembershipEvents,
-  chatMessages,
+  chatHistory as chatMessages,
   chatPresenceObservations,
   chatPresenceSnapshots,
   botAccounts,
@@ -31,9 +31,11 @@ import {
   readRawIrcLines,
   sessions,
   subjectPrivacyStates,
-  streamActivityBuckets,
+  channelActivityHistory,
+  streamActivityHistory as streamActivityBuckets,
   streamSessions,
-  streamSnapshots,
+  streamSnapshotHistory as streamSnapshots,
+  streamSnapshots as liveSnapshots,
   twitchUsers,
   workerHeartbeats,
   type DbClient
@@ -107,6 +109,14 @@ const sessionCookieName = "twitch_tracker_session";
 const oauthStateCookieName = "twitch_oauth_state";
 const botOauthStateCookieName = "twitch_bot_oauth_state";
 const messageArchivePageSize = 100;
+
+// The Nth newest live row bounds the Nth newest row in the union. Keep
+// all ties and fall back to all history for deep or sparse result sets.
+const livePageFloor = (rows: number, chatterId?: string) => sql`${chatMessages.receivedAt} >= coalesce((
+  select received_at from chat_messages
+  ${chatterId == null ? sql`` : sql`where chatter_user_id = encode_external_key(${chatterId})`}
+  order by received_at desc offset ${rows - 1} limit 1
+), '-infinity'::timestamptz)`;
 const twitchTokenValidationIntervalMs = 55 * 60 * 1000;
 const sessionLastSeenUpdateIntervalMs = 5 * 60 * 1000;
 const publicSubjectVisibilityCondition = or(
@@ -194,10 +204,10 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
     // Keep outer references qualified: Drizzle unqualifies interpolated columns in single-table selections.
     const latestSnapshot = db
       .select({
-        viewerCount: streamSnapshots.viewerCount,
-        observedAt: streamSnapshots.observedAt,
+        viewerCount: liveSnapshots.viewerCount,
+        observedAt: liveSnapshots.observedAt,
         thumbnailUrl: sql<string | null>`coalesce(
-          ${streamSnapshots.thumbnailUrl},
+          ${liveSnapshots.thumbnailUrl},
           (
             select metadata.thumbnail_url
             from stream_snapshots metadata
@@ -209,9 +219,9 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
           )
         )`.as("thumbnail_url")
       })
-      .from(streamSnapshots)
-      .where(eq(streamSnapshots.twitchStreamId, streamStorageKey))
-      .orderBy(desc(streamSnapshots.observedAt), desc(streamSnapshots.id))
+      .from(liveSnapshots)
+      .where(eq(liveSnapshots.twitchStreamId, streamStorageKey))
+      .orderBy(desc(liveSnapshots.observedAt), desc(liveSnapshots.id))
       .limit(1)
       .as("latest_snapshot");
 
@@ -411,9 +421,9 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
             (
               select metadata.title
               from stream_snapshots metadata
-              where metadata.twitch_stream_id = stream_snapshots.twitch_stream_id
+              where metadata.twitch_stream_id = stream_snapshot_history.twitch_stream_id
                 and metadata.title is not null
-                and metadata.observed_at <= stream_snapshots.observed_at
+                and metadata.observed_at <= stream_snapshot_history.observed_at
               order by metadata.observed_at desc, metadata.id desc
               limit 1
             )
@@ -423,9 +433,9 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
             (
               select metadata.category_name
               from stream_snapshots metadata
-              where metadata.twitch_stream_id = stream_snapshots.twitch_stream_id
+              where metadata.twitch_stream_id = stream_snapshot_history.twitch_stream_id
                 and metadata.title is not null
-                and metadata.observed_at <= stream_snapshots.observed_at
+                and metadata.observed_at <= stream_snapshot_history.observed_at
               order by metadata.observed_at desc, metadata.id desc
               limit 1
             )
@@ -433,7 +443,7 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
         })
         .from(streamSnapshots)
         .where(eq(streamSnapshots.twitchStreamId, params.streamId))
-        .orderBy(desc(streamSnapshots.observedAt))
+        .orderBy(desc(streamSnapshots.observedAt), desc(streamSnapshots.id))
         .limit(500),
       db
         .select({
@@ -450,7 +460,7 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
         })
         .from(streamActivityBuckets)
         .where(eq(streamActivityBuckets.twitchStreamId, params.streamId))
-        .orderBy(desc(streamActivityBuckets.bucketStart))
+        .orderBy(desc(streamActivityBuckets.bucketStart), desc(streamActivityBuckets.bucketMinutes))
         .limit(300),
       db
         .select({
@@ -719,9 +729,9 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
           (
             select metadata.title
             from stream_snapshots metadata
-            where metadata.twitch_stream_id = stream_snapshots.twitch_stream_id
+            where metadata.twitch_stream_id = stream_snapshot_history.twitch_stream_id
               and metadata.title is not null
-              and metadata.observed_at <= stream_snapshots.observed_at
+              and metadata.observed_at <= stream_snapshot_history.observed_at
             order by metadata.observed_at desc, metadata.id desc
             limit 1
           )
@@ -731,9 +741,9 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
           (
             select metadata.category_id
             from stream_snapshots metadata
-            where metadata.twitch_stream_id = stream_snapshots.twitch_stream_id
+            where metadata.twitch_stream_id = stream_snapshot_history.twitch_stream_id
               and metadata.title is not null
-              and metadata.observed_at <= stream_snapshots.observed_at
+              and metadata.observed_at <= stream_snapshot_history.observed_at
             order by metadata.observed_at desc, metadata.id desc
             limit 1
           )
@@ -743,9 +753,9 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
           (
             select metadata.category_name
             from stream_snapshots metadata
-            where metadata.twitch_stream_id = stream_snapshots.twitch_stream_id
+            where metadata.twitch_stream_id = stream_snapshot_history.twitch_stream_id
               and metadata.title is not null
-              and metadata.observed_at <= stream_snapshots.observed_at
+              and metadata.observed_at <= stream_snapshot_history.observed_at
             order by metadata.observed_at desc, metadata.id desc
             limit 1
           )
@@ -755,9 +765,9 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
           (
             select metadata.thumbnail_url
             from stream_snapshots metadata
-            where metadata.twitch_stream_id = stream_snapshots.twitch_stream_id
+            where metadata.twitch_stream_id = stream_snapshot_history.twitch_stream_id
               and metadata.title is not null
-              and metadata.observed_at <= stream_snapshots.observed_at
+              and metadata.observed_at <= stream_snapshot_history.observed_at
             order by metadata.observed_at desc, metadata.id desc
             limit 1
           )
@@ -765,7 +775,7 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
       })
       .from(streamSnapshots)
       .where(eq(streamSnapshots.broadcasterUserId, channel.twitchUserId))
-      .orderBy(desc(streamSnapshots.observedAt))
+      .orderBy(desc(streamSnapshots.observedAt), desc(streamSnapshots.id))
       .limit(query.limit);
 
     return c.json({
@@ -820,22 +830,21 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
         .limit(query.days),
       db
         .select({
-          twitchStreamId: streamActivityBuckets.twitchStreamId,
-          bucketStart: streamActivityBuckets.bucketStart,
-          bucketMinutes: streamActivityBuckets.bucketMinutes,
-          viewerCountMin: streamActivityBuckets.viewerCountMin,
-          viewerCountMax: streamActivityBuckets.viewerCountMax,
-          viewerCountAvg: streamActivityBuckets.viewerCountAvg,
-          messageCount: streamActivityBuckets.messageCount,
-          joinCount: streamActivityBuckets.joinCount,
-          partCount: streamActivityBuckets.partCount,
-          activeChatterCount: streamActivityBuckets.activeChatterCount,
-          eventCounts: streamActivityBuckets.eventCounts
+          twitchStreamId: channelActivityHistory.twitchStreamId,
+          bucketStart: channelActivityHistory.bucketStart,
+          bucketMinutes: channelActivityHistory.bucketMinutes,
+          viewerCountMin: channelActivityHistory.viewerCountMin,
+          viewerCountMax: channelActivityHistory.viewerCountMax,
+          viewerCountAvg: channelActivityHistory.viewerCountAvg,
+          messageCount: channelActivityHistory.messageCount,
+          joinCount: channelActivityHistory.joinCount,
+          partCount: channelActivityHistory.partCount,
+          activeChatterCount: channelActivityHistory.activeChatterCount,
+          eventCounts: channelActivityHistory.eventCounts
         })
-        .from(streamActivityBuckets)
-        .innerJoin(streamSessions, eq(streamActivityBuckets.twitchStreamId, streamStorageKey))
-        .where(eq(streamSessions.broadcasterUserId, channel.twitchUserId))
-        .orderBy(desc(streamActivityBuckets.bucketStart))
+        .from(channelActivityHistory)
+        .where(eq(channelActivityHistory.broadcasterUserId, channel.twitchUserId))
+        .orderBy(desc(channelActivityHistory.bucketStart), desc(channelActivityHistory.streamLabel), desc(channelActivityHistory.bucketMinutes))
         .limit(query.buckets),
       db
         .select({
@@ -948,7 +957,7 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
       })
       .from(chatMessages)
       .leftJoin(twitchUsers, eq(chatMessages.broadcasterUserId, userStorageKey))
-      .where(eq(chatMessages.chatterUserId, session.user.twitchUserId))
+      .where(and(eq(chatMessages.chatterUserId, session.user.twitchUserId), livePageFloor(100, session.user.twitchUserId)))
       .orderBy(desc(chatMessages.receivedAt))
       .limit(100);
 
@@ -1313,7 +1322,7 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
       })
       .from(chatMessages);
 
-    const [matches] = await db
+    const [matches] = searchCondition == null ? [{ count: summary?.messageCount ?? 0 }] : await db
       .select({ count: sql<number>`count(*)::int` })
       .from(chatMessages)
       .leftJoin(twitchUsers, eq(chatMessages.broadcasterUserId, userStorageKey))
@@ -1323,6 +1332,7 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
     const totalMatches = matches?.count ?? 0;
     const totalPages = Math.max(1, Math.ceil(totalMatches / messageArchivePageSize));
     const page = Math.min(query.page, totalPages);
+    const pageCondition = searchCondition ?? livePageFloor(page * messageArchivePageSize);
     const messages = await db
       .select({
         messageId: chatMessages.twitchMessageId,
@@ -1345,7 +1355,7 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
       .from(chatMessages)
       .leftJoin(twitchUsers, eq(chatMessages.broadcasterUserId, userStorageKey))
       .leftJoin(streamSessions, eq(chatMessages.twitchStreamId, streamStorageKey))
-      .where(searchCondition)
+      .where(pageCondition)
       .orderBy(desc(chatMessages.receivedAt), desc(chatMessages.twitchMessageId))
       .limit(messageArchivePageSize)
       .offset((page - 1) * messageArchivePageSize);
@@ -1823,7 +1833,7 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
       })
       .from(chatMessages)
       .leftJoin(twitchUsers, eq(chatMessages.broadcasterUserId, userStorageKey))
-      .where(eq(chatMessages.chatterUserId, chatter.twitchUserId))
+      .where(and(eq(chatMessages.chatterUserId, chatter.twitchUserId), livePageFloor(500, chatter.twitchUserId)))
       .orderBy(desc(chatMessages.receivedAt))
       .limit(500);
 
@@ -1850,9 +1860,8 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
       with facts as (
         select c.broadcaster_user_id,d.join_count+d.part_count as appearances,
           d.matched_milliseconds,d.estimated_milliseconds,d.last_observed_at
-        from membership_daily_summaries d join membership_event_contexts c on c.id=d.context_id
-        where d.chatter_user_id=${chatter.twitchUserId}
-          or (d.chatter_user_id is null and d.chatter_login=${chatter.login ?? params.login.toLowerCase()})
+        from membership_for_subject(${chatter.twitchUserId},${chatter.login ?? params.login.toLowerCase()}) d
+        join membership_event_contexts c on c.id=d.context_id
         union all
         select broadcaster_user_id,1,0::bigint,0::bigint,received_at from chat_membership_events
         where chatter_user_id=${chatter.twitchUserId}
@@ -2283,6 +2292,9 @@ const redactSubjectData = async (db: DbClient, twitchUserId: string) => {
     .where(eq(twitchUsers.twitchUserId, twitchUserId))
     .limit(1);
   const subjectLogin = subject?.login ?? "";
+  // The privacy transaction already holds the community state lock, excluding transfers.
+  await db.execute(sql`select redact_archived_chat(encode_external_key(${twitchUserId}), ${subjectLogin})`);
+  await db.execute(sql`select redact_archived_membership(${subjectLogin})`);
 
   await db.execute(sql`
     with linked_raw_irc as (

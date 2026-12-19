@@ -47,20 +47,33 @@ export const runMaintenanceLoop = (context: WorkerContext) => {
       const compactedRawIrcMessages = await context.db.transaction(async (tx) => {
         await tx.execute(sql`set local lock_timeout = '2s'`);
         await tx.execute(sql`set local statement_timeout = '30s'`);
-        let total = 0;
-        for (let batch = 0; batch < 10; batch++) {
-          const result = await tx.execute<{ count: number }>(sql`select compact_raw_irc_batch(now() - interval '1 day', 256) as count`);
-          const count = result.rows[0]!.count;
-          total += count;
-          if (count === 0) break;
-        }
-        return total;
+        return (await tx.execute<{ count: number }>(sql`
+          select compact_raw_irc_window(now() - interval '1 day') as count
+        `)).rows[0]!.count;
+      });
+
+      const archivedChat = await context.db.transaction(async tx => {
+        await tx.execute(sql`set local lock_timeout = '2s'`);
+        await tx.execute(sql`set local statement_timeout = '5s'`);
+        return (await tx.execute<{ count: number }>(sql`select pack_chat_history(1024, true) as count`)).rows[0]!.count;
+      });
+
+      const packStreams = (kind: "viewers" | "activity" | "membership") => context.db.transaction(async tx => {
+        await tx.execute(sql`set local lock_timeout = '2s'`);
+        await tx.execute(sql`set local statement_timeout = '5s'`);
+        const query = kind === "membership" ? sql`select pack_membership_history(32, true) as count`
+          : sql`select pack_stream_history(${kind}, 32, true) as count`;
+        return (await tx.execute<{ count: number }>(query)).rows[0]!.count;
       });
 
       return {
+        archivedViewers: await packStreams("viewers"),
+        archivedActivity: await packStreams("activity"),
+        archivedMembership: await packStreams("membership"),
         membershipRollup,
         expiredMembershipWireRecords,
         expiredChatWireRecords,
+        archivedChat,
         rawPayloadRetentionDays,
         compactedRawIrcMessages,
         staleAssignmentGraceMinutes,

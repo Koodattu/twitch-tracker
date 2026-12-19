@@ -1,4 +1,4 @@
-import { chatMembershipEvents, chatMessages, chatPresenceSnapshots, streamActivityBuckets, streamSnapshots, twitchUsers, type DbClient } from "@twitch-tracker/db";
+import { chatMembershipEvents, chatHistory as chatMessages, chatPresenceSnapshots, streamActivityHistory as streamActivityBuckets, streamSnapshotHistory as streamSnapshots, twitchUsers, type DbClient } from "@twitch-tracker/db";
 import type { StreamEvent, StreamOverview } from "@twitch-tracker/shared";
 import { and, desc, eq, gte, lt, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -48,7 +48,7 @@ export async function getStreamOverview(db: DbClient, streamId: string): Promise
     db.execute<{ data: Omit<StreamOverview, "events"> }>(sql`
       with source as (
         select *, lag(bucket_start + make_interval(mins => bucket_minutes)) over (order by bucket_start, bucket_minutes) as previous_end
-        from stream_activity_buckets where twitch_stream_id = encode_external_key(${streamId})
+        from stream_activity_history where twitch_stream_id = encode_external_key(${streamId})
       ), bounds as (
         select min(bucket_start) as first_at, max(bucket_start) as last_at,
           greatest(coalesce(max(bucket_minutes), 1), ceil(extract(epoch from (max(bucket_start) - min(bucket_start))) / 60 / 299)::int) as minutes

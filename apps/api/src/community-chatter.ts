@@ -30,7 +30,7 @@ export async function getCommunityChatterActivity(db: DbClient, login: string, e
       with messages as (
         select decode_external_key(m.broadcaster_user_id) as channel, count(*)::int as messages,
           count(distinct (m.received_at at time zone 'UTC')::date)::int as days, max(m.received_at) as last
-        from chat_messages m
+        from chat_history m
         join stream_sessions s on s.storage_key = m.twitch_stream_id and encode_external_key(s.broadcaster_user_id) = m.broadcaster_user_id
         left join raw_irc_messages r on r.id = m.raw_irc_message_id and m.shared_chat_source_channel_id is null
         where m.chatter_user_id = encode_external_key(${user.id}) and m.received_at >= ${snapshot.windowStart} and m.received_at < ${snapshot.windowEnd}

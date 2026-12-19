@@ -6,8 +6,17 @@ const { values } = parseArgs({ options: {
   database: { type: "string" },
   layout: { type: "string", default: "compact" },
   "membership-only": { type: "boolean", default: false },
+  "daily-only": { type: "boolean", default: false },
+  "streams-only": { type: "boolean", default: false },
+  "chat-only": { type: "boolean", default: false },
   compare: { type: "string" }
 } });
+const scopes = {
+  daily: values["daily-only"], streams: values["streams-only"], chat: values["chat-only"], membership: values["membership-only"]
+};
+const selected = Object.entries(scopes).filter(([, enabled]) => enabled);
+if (selected.length > 1) throw new Error("Specify a single verification scope.");
+const scope = selected[0]?.[0] ?? "all";
 const connectionString = process.env.DATABASE_URL;
 if (connectionString == null) throw new Error("DATABASE_URL is required.");
 const databaseName = decodeURIComponent(new URL(connectionString).pathname.slice(1));
@@ -36,9 +45,19 @@ try {
   const compactKeys = new Set((await client.query<{table:string}>(`select c.relname as table from pg_class c join pg_attribute a on a.attrelid=c.oid
     where c.oid in ('chat_messages'::regclass,'stream_snapshots'::regclass,'stream_activity_buckets'::regclass)
     and a.attname='twitch_stream_id' and a.atttypid='bytea'::regtype`)).rows.map(r=>r.table));
-  const tables = values["membership-only"] ? ["chat_membership_events"] : ["raw_irc_messages", "chat_messages", "chat_membership_events", "stream_snapshots", "stream_activity_buckets", "twitch_users", "stream_sessions"];
-  if (values.layout === "metadata" && !values["membership-only"]) tables.push("raw_irc_payload_blocks");
+  const history = (await client.query("select to_regclass('chat_history') is not null as enabled")).rows[0].enabled as boolean;
+  const streams = (await client.query("select to_regclass('stream_snapshot_history') is not null as enabled")).rows[0].enabled as boolean;
+  const daily = (await client.query("select to_regclass('membership_daily_history') is not null as enabled")).rows[0].enabled as boolean;
+  const tables = scope === "daily" ? ["membership_daily_summaries"]
+    : scope === "streams" ? ["stream_snapshots", "stream_activity_buckets"]
+    : scope === "chat" ? ["chat_messages"] : scope === "membership" ? ["chat_membership_events"]
+    : ["raw_irc_messages", "chat_messages", "chat_membership_events", "stream_snapshots", "stream_activity_buckets", "twitch_users", "stream_sessions"];
+  if (values.layout === "metadata" && scope === "all") tables.push("raw_irc_payload_blocks");
   for (const table of tables) {
+    const source = history && table === "chat_messages" ? "chat_history"
+      : streams && table === "stream_snapshots" ? "stream_snapshot_history"
+      : streams && table === "stream_activity_buckets" ? "stream_activity_history"
+      : daily && table === "membership_daily_summaries" ? "membership_daily_history" : table;
     const compact = values.layout !== "inline";
     const raw = values.layout === "compact" && table === "raw_irc_messages";
     let row = "to_jsonb(r)";
@@ -100,7 +119,7 @@ try {
         hash2: rows === 0n ? null : String(hash2), cache_errors: String(cacheErrors) };
     } else {
       checked = (await client.query(`with hashes as materialized (
-        select md5((${row})::text) as hash${cache} from ${table} r${join}
+        select md5((${row})::text) as hash${cache} from ${source} r${join}
       ) ${aggregate}`)).rows[0];
     }
     if (raw) {
@@ -113,7 +132,7 @@ try {
   await client.query("commit");
   const matchesBaseline = expected == null ? null : Object.entries(fingerprints).every(([table, actual]) =>
     actual.rows === expected.fingerprints[table]?.rows && actual.hash1 === expected.fingerprints[table]?.hash1 && actual.hash2 === expected.fingerprints[table]?.hash2);
-  console.log(JSON.stringify({ databaseName, layout: values.layout, scope: values["membership-only"] ? "membership" : "all", databaseBytes, sizes, fingerprints, matchesBaseline }, null, 2));
+  console.log(JSON.stringify({ databaseName, layout: values.layout, scope, databaseBytes, sizes, fingerprints, matchesBaseline }, null, 2));
   if (matchesBaseline === false) throw new Error("Canonical row fingerprints differ from the baseline.");
 } finally {
   await client.query("rollback");
