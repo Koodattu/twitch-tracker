@@ -112,11 +112,52 @@ const messageArchivePageSize = 100;
 
 // The Nth newest live row bounds the Nth newest row in the union. Keep
 // all ties and fall back to all history for deep or sparse result sets.
-const livePageFloor = (rows: number, chatterId?: string) => sql`${chatMessages.receivedAt} >= coalesce((
+const livePageFloor = (rows: number) => sql`${chatMessages.receivedAt} >= coalesce((
   select received_at from chat_messages
-  ${chatterId == null ? sql`` : sql`where chatter_user_id = encode_external_key(${chatterId})`}
   order by received_at desc offset ${rows - 1} limit 1
 ), '-infinity'::timestamptz)`;
+
+// The Nth live time is a safe inclusive lower bound even with ties or late arrivals.
+// Materialize each bounded page before joining the archive blocks and user metadata.
+const recentChatterMessages = async (db: DbClient, chatterId: string, limit: 100 | 500) => {
+  const result = await db.execute<{
+    messageId: string; broadcasterUserId: string; broadcasterLogin: string | null;
+    broadcasterDisplayName: string | null; twitchStreamId: string | null;
+    sentAt: string | null; receivedAt: string; rawText: string | null; source: string; messageType?: string;
+  }>(sql`
+    with recent as materialized (
+      select twitch_message_id,received_at,sent_at,raw_text,source,message_type,broadcaster_user_id,twitch_stream_id
+      from chat_message_records where chatter_user_id=encode_external_key(${chatterId})
+      order by received_at desc,twitch_message_id desc limit ${limit}
+    ), past as materialized (
+      select twitch_message_id,received_at,sent_at,raw_text,block_id
+      from chat_archive_entries where chatter_user_id=encode_external_key(${chatterId})
+        and received_at>=coalesce((select min(received_at) from recent having count(*)=${limit}),'-infinity'::timestamptz)
+      order by received_at desc,twitch_message_id desc limit ${limit}
+    ), page as (
+      select * from recent
+      union all
+      select e.twitch_message_id,e.received_at,e.sent_at,e.raw_text,'','',b.broadcaster_user_id,b.twitch_stream_id
+      from past e join chat_archive_blocks b on b.id=e.block_id
+      order by received_at desc,twitch_message_id desc limit ${limit}
+    )
+    select decode_chat_message_id(m.twitch_message_id) as "messageId",
+      decode_external_key(m.broadcaster_user_id) as "broadcasterUserId",
+      u.login as "broadcasterLogin",u.display_name as "broadcasterDisplayName",
+      decode_external_key(m.twitch_stream_id) as "twitchStreamId",
+      m.sent_at as "sentAt",m.received_at as "receivedAt",m.raw_text as "rawText",
+      decode_common_label(m.source,'irc') as source
+      ${limit === 500 ? sql`,decode_common_label(m.message_type,'privmsg') as "messageType"` : sql``}
+    from page m left join twitch_users u on u.storage_key=m.broadcaster_user_id
+    order by m.received_at desc,m.twitch_message_id desc
+  `);
+  return result.rows.map(message => ({
+    ...message,
+    sentAt: message.sentAt == null ? null : new Date(message.sentAt).toISOString(),
+    receivedAt: new Date(message.receivedAt).toISOString()
+  }));
+};
+
 const twitchTokenValidationIntervalMs = 55 * 60 * 1000;
 const sessionLastSeenUpdateIntervalMs = 5 * 60 * 1000;
 const publicSubjectVisibilityCondition = or(
@@ -942,24 +983,7 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
       .from(chatMessages)
       .where(eq(chatMessages.chatterUserId, session.user.twitchUserId));
 
-    const recentMessages = await c
-      .get("db")
-      .select({
-        messageId: chatMessages.twitchMessageId,
-        broadcasterUserId: chatMessages.broadcasterUserId,
-        broadcasterLogin: twitchUsers.login,
-        broadcasterDisplayName: twitchUsers.displayName,
-        twitchStreamId: chatMessages.twitchStreamId,
-        sentAt: chatMessages.sentAt,
-        receivedAt: chatMessages.receivedAt,
-        rawText: chatMessages.rawText,
-        source: chatMessages.source
-      })
-      .from(chatMessages)
-      .leftJoin(twitchUsers, eq(chatMessages.broadcasterUserId, userStorageKey))
-      .where(and(eq(chatMessages.chatterUserId, session.user.twitchUserId), livePageFloor(100, session.user.twitchUserId)))
-      .orderBy(desc(chatMessages.receivedAt))
-      .limit(100);
+    const recentMessages = await recentChatterMessages(c.get("db"), session.user.twitchUserId, 100);
 
     return c.json({
       data: {
@@ -970,11 +994,7 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
           firstMessageAt: summary?.firstMessageAt?.toISOString() ?? null,
           lastMessageAt: summary?.lastMessageAt?.toISOString() ?? null
         },
-        recentMessages: recentMessages.map((message) => ({
-          ...message,
-          sentAt: message.sentAt?.toISOString() ?? null,
-          receivedAt: message.receivedAt.toISOString()
-        }))
+        recentMessages
       }
     });
   });
@@ -1818,24 +1838,7 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
       .from(chatMessages)
       .where(eq(chatMessages.chatterUserId, chatter.twitchUserId));
 
-    const recentMessages = await db
-      .select({
-        messageId: chatMessages.twitchMessageId,
-        broadcasterUserId: chatMessages.broadcasterUserId,
-        broadcasterLogin: twitchUsers.login,
-        broadcasterDisplayName: twitchUsers.displayName,
-        twitchStreamId: chatMessages.twitchStreamId,
-        sentAt: chatMessages.sentAt,
-        receivedAt: chatMessages.receivedAt,
-        rawText: chatMessages.rawText,
-        source: chatMessages.source,
-        messageType: chatMessages.messageType
-      })
-      .from(chatMessages)
-      .leftJoin(twitchUsers, eq(chatMessages.broadcasterUserId, userStorageKey))
-      .where(and(eq(chatMessages.chatterUserId, chatter.twitchUserId), livePageFloor(500, chatter.twitchUserId)))
-      .orderBy(desc(chatMessages.receivedAt))
-      .limit(500);
+    const recentMessages = await recentChatterMessages(db, chatter.twitchUserId, 500);
 
     const membershipEvents = await db
       .select({
@@ -1903,11 +1906,7 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
           firstMessageAt: toIso(summary?.firstMessageAt),
           lastMessageAt: toIso(summary?.lastMessageAt)
         },
-        recentMessages: recentMessages.map((message) => ({
-          ...message,
-          sentAt: toIso(message.sentAt),
-          receivedAt: message.receivedAt.toISOString()
-        })),
+        recentMessages,
         membershipEvents: membershipEvents.map((event) => ({
           ...event,
           eventAt: toIso(event.eventAt),

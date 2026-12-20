@@ -557,6 +557,38 @@ describe.skipIf(database == null)("Analytics routes with PostgreSQL", () => {
     expect(ids).toEqual(Array.from({ length: 205 }, (_, i) => "page-" + String(204-i).padStart(3,"0")));
   });
 
+  it("limits both account pages after merging tied archived messages and late live arrivals", async () => {
+    const rows = Array.from({ length: 510 }, (_, i) => ({
+      twitchMessageId: "copy-" + String(i).padStart(3,"0"), broadcasterUserId: "broadcaster",
+      twitchStreamId: "stream", chatterUserId: "chatter", receivedAt: new Date("2020-01-02Z"),
+      sentAt: new Date("2020-01-01Z"), rawText: "history " + i
+    }));
+    await db.insert(chatMessages).values(rows);
+    await pool.query("update chat_archive_control set enabled=true");
+    try {
+      expect((await pool.query("select pack_chat_history(510) n")).rows[0].n).toBe(510);
+    } finally { await pool.query("update chat_archive_control set enabled=false"); }
+    await db.insert(chatMessages).values([
+      { ...rows[0]!, twitchMessageId: "newest", receivedAt: latestSeen },
+      ...rows.slice(0, 110).map((r, i) => ({
+        ...r, twitchMessageId: "late-" + i, receivedAt: i === 0 ? r.receivedAt : r.sentAt
+      })),
+      { ...rows[0]!, twitchMessageId: "another-user", chatterUserId: "broadcaster", receivedAt: latestSeen }
+    ]);
+    const ids = ["newest","late-0",...rows.map(row => row.twitchMessageId).reverse()];
+    for (const [path, limit] of [["/api/me/data",100],["/api/private/chatters/chatter",500]] as const) {
+      const response = await app.request(path, { headers });
+      expect(response.status).toBe(200);
+      const { summary, recentMessages } = (await response.json()).data;
+      expect(summary).toMatchObject({ messageCount: 621, channelCount: 1 });
+      expect(recentMessages.map((row: { messageId: string }) => row.messageId)).toEqual(ids.slice(0,limit));
+      expect(recentMessages[2]).toMatchObject({ rawText: "history 509", broadcasterLogin: "channel",
+        source: "irc", twitchStreamId: "stream", receivedAt: "2020-01-02T00:00:00.000Z", sentAt: "2020-01-01T00:00:00.000Z" });
+      if (limit === 100) expect(recentMessages[2]).not.toHaveProperty("messageType");
+      else expect(recentMessages[2].messageType).toBe("privmsg");
+    }
+  });
+
   it("serves and erases packed messages across private and administrator history", async () => {
     await db.insert(chatMessages).values([{
       twitchMessageId: "packed", broadcasterUserId: "broadcaster", twitchStreamId: "stream",
