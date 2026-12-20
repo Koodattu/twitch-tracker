@@ -201,8 +201,11 @@ hist --kind "$kind" --action schedule --apply
 ```
 
 If the rewrite times out, verify the existing mixed data and free space
-before retrying. Scheduling starts separate short transactions once per
-maintenance tick. At the default five minutes this checks up to 9,216
+before retrying. Each scheduled job uses a separate short transaction.
+Activity runs after aggregation releases its bucket locks. Its count appears
+in the aggregation heartbeat. Viewers and membership run in maintenance.
+A count of -1 indicates contention and the next tick retries the same cursor.
+At the default five minutes this checks up to 18,432
 sessions or contexts per job per day. Long streams may consume several
 ticks. Monitor the revision, time between complete passes, counts of
 eligible rows, hot growth and contention. Use manual stages to catch up if

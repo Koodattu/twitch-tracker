@@ -3,6 +3,7 @@ import { createDb } from "@twitch-tracker/db";
 import { DisabledHelixAdapter } from "@twitch-tracker/twitch";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { runMaintenanceLoop } from "./maintenance.js";
+import { runAggregationLoop } from "./aggregation.js";
 
 vi.mock("./common.js", async (importOriginal) => ({
   ...await importOriginal<typeof import("./common.js")>(),
@@ -19,10 +20,10 @@ describe.skipIf(!database)("Scheduled storage maintenance", () => {
   afterAll(async () => { await pool.end(); });
 
   it("runs each archive independently and still packs raw wire with the switch off", async () => {
-    const run = () => runMaintenanceLoop({
+    const context = {
       config: loadConfig({ DATABASE_URL: url, SESSION_SECRET: "s".repeat(48) }),
       db, rest: new DisabledHelixAdapter(), workerName: "test-worker", abortSignal: new AbortController().signal
-    });
+    };
     const counts = async () => (await pool.query(`select
       (select count(*)::int from viewer_history_blocks) viewers,
       (select count(*)::int from activity_history_blocks) activity,
@@ -44,14 +45,17 @@ describe.skipIf(!database)("Scheduled storage maintenance", () => {
           select get_membership_context('channel','stream'),'login:user'||n,'2020-05-01','user'||n from generate_series(1,20)n;
         insert into raw_irc_records(raw_line,parsed_command,received_at) values ('line','!NOTICE','2020-05-01');
         update stream_history_control set enabled=true,scheduled=kind='viewers'`);
-      await run();
+      await runMaintenanceLoop(context);
       expect(await counts()).toEqual({ viewers: 1, activity: 0, membership: 0, wire: 1 });
       await pool.query(`update stream_history_control set scheduled=true;
         update membership_history_control set enabled=true,scheduled=true;
         update wire_compaction_control set grouped=true;
         insert into raw_irc_records(raw_line,parsed_command,received_at) values ('next','!NOTICE','2020-05-02')`);
-      await run();
-      await run();
+      await runMaintenanceLoop(context);
+      expect(await counts()).toEqual({ viewers: 1, activity: 0, membership: 1, wire: 2 });
+      await runAggregationLoop(context);
+      await runMaintenanceLoop(context);
+      await runAggregationLoop(context);
       expect(await counts()).toEqual({ viewers: 1, activity: 1, membership: 1, wire: 2 });
     } finally { await pool.query(reset); }
   });

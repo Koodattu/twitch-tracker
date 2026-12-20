@@ -2,6 +2,7 @@ import { createChatAssignmentControl, expireChatWire, expireMembershipWire, roll
 import { sql } from "drizzle-orm";
 import type { WorkerContext } from "../worker.js";
 import { startIntervalLoop } from "./common.js";
+import { packScheduledHistory } from "./history.js";
 
 export const runMaintenanceLoop = (context: WorkerContext) => {
   const assignments = createChatAssignmentControl(context.db);
@@ -58,18 +59,9 @@ export const runMaintenanceLoop = (context: WorkerContext) => {
         return (await tx.execute<{ count: number }>(sql`select pack_chat_history(1024, true) as count`)).rows[0]!.count;
       });
 
-      const packStreams = (kind: "viewers" | "activity" | "membership") => context.db.transaction(async tx => {
-        await tx.execute(sql`set local lock_timeout = '2s'`);
-        await tx.execute(sql`set local statement_timeout = '5s'`);
-        const query = kind === "membership" ? sql`select pack_membership_history(32, true) as count`
-          : sql`select pack_stream_history(${kind}, 32, true) as count`;
-        return (await tx.execute<{ count: number }>(query)).rows[0]!.count;
-      });
-
       return {
-        archivedViewers: await packStreams("viewers"),
-        archivedActivity: await packStreams("activity"),
-        archivedMembership: await packStreams("membership"),
+        archivedViewers: await packScheduledHistory(context, "viewers"),
+        archivedMembership: await packScheduledHistory(context, "membership"),
         membershipRollup,
         expiredMembershipWireRecords,
         expiredChatWireRecords,

@@ -2,6 +2,7 @@ import { ingestionRuns } from "@twitch-tracker/db";
 import { and, eq, sql } from "drizzle-orm";
 import type { WorkerContext } from "../worker.js";
 import { runWithIngestionRecord, startIntervalLoop } from "./common.js";
+import { packScheduledHistory } from "./history.js";
 
 const boundaryRepairJobType = "aggregation-boundary-repair-v1";
 
@@ -25,6 +26,8 @@ export const runAggregationLoop = (context: WorkerContext) => {
       return {
         bucketMinutes,
         lookbackHours,
+        // Both timers start together. Activity must wait until our own bucket writes release their locks.
+        archivedActivity: await packScheduledHistory(context, "activity"),
         rollupsExecuted: 8
       };
     }
