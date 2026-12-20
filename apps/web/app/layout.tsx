@@ -1,8 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import { Suspense } from "react";
 import "./globals.css";
-import { getApiData, getAuthenticatedApiInit } from "./api-client";
-import { AppHeader, type NavigationViewer } from "./navigation";
+import { getViewer } from "./api-client";
+import { AppHeader } from "./navigation";
 
 export const metadata: Metadata = {
   title: {
@@ -16,12 +16,7 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#0b0a11"
-};
-
-type MeResponse = {
-  user: NavigationViewer;
-  authConfigured: boolean;
+  themeColor: "#0d1018"
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -39,8 +34,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 }
 
 async function ViewerHeader() {
-  const apiInit = await getAuthenticatedApiInit();
-  const me = await getApiData<MeResponse>("/api/me", apiInit);
+  const me = await getViewer();
 
   return <AppHeader viewer={me?.user ?? null} authConfigured={me?.authConfigured ?? false} />;
 }

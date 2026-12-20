@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LiveStreamSummary } from "@twitch-tracker/shared";
-import { getStreamStatus, isRecentObservation, summarizeLiveObservations } from "./stream-status";
+import { getStreamStatus, isRecentObservation, rankLiveStreams, summarizeLiveObservations } from "./stream-status";
 
 const now = new Date("2026-10-06T12:00:00Z");
 const recent = "2026-10-06T11:58:00Z";
@@ -40,4 +40,15 @@ describe("live observation meaning", () => {
       expect(summarizeLiveObservations(streams, now).viewerCount).toBeNull();
     }
   });
+});
+
+it("ranks fresh samples before stale counts and keeps unconfirmed streams out of assigned chat", () => {
+  const unknown = stream({ viewerCount: null, viewerObservedAt: null, isChatTracked: false });
+  const stale = stream({ viewerObservedAt: old, startedAt: recent });
+  const zero = stream({ viewerCount: 0 });
+  const unconfirmed = stream({ lastSeenLiveAt: old });
+  const rows = [unconfirmed, stale, zero, unknown];
+  expect(rankLiveStreams(rows, now, "viewers")).toEqual([zero, stale, unknown, unconfirmed]);
+  expect(rankLiveStreams(rows, now, "newest")).toEqual([stale, zero, unknown, unconfirmed]);
+  expect(rankLiveStreams(rows, now, "chat")).toEqual([zero, stale]);
 });

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { getApiData, getAuthenticatedApiInit } from "../../api-client";
+import { getApiData, getAuthenticatedApiInit, getDetailPageNumber } from "../../api-client";
 import { formatCount, formatDateTime, formatStatus } from "../../format";
 import { EmptyState, MetricCard, StatusPill } from "../../ui";
 
@@ -40,22 +40,21 @@ type MessageArchive = {
   query: string;
 };
 
-export default async function MessageArchivePage({ searchParams }: { searchParams: Promise<{ page?: string; q?: string }> }) {
+export default async function MessageArchivePage({ searchParams }: { searchParams: Promise<{ page?: string | string[]; q?: string | string[] }> }) {
   const search = await searchParams;
-  const page = Math.max(1, Number.parseInt(search.page ?? "1", 10) || 1);
-  const q = (search.q ?? "").slice(0, 100);
+  const page = getDetailPageNumber(typeof search.page === "string" ? search.page : undefined);
+  const q = typeof search.q === "string" ? search.q.slice(0, 100) : "";
   const apiInit = await getAuthenticatedApiInit();
   const archive = await getApiData<MessageArchive>(`/api/internal/messages?page=${page}&q=${encodeURIComponent(q)}`, apiInit);
 
   return (
     <>
       <section className="page-title page-title-wide">
-        <span className="eyebrow">Admin · Captured data</span>
-        <div className="page-heading-row"><div><h1>Message archive</h1><p>Browse retained messages across chatters, channels, and linked stream sessions in every deployment mode.</p></div><StatusPill tone="accent">Admin only</StatusPill></div>
+        <div className="page-heading-row"><div><h1>Message archive</h1></div><StatusPill tone="accent">Admin only</StatusPill></div>
       </section>
 
       {archive == null ? (
-        <section className="panel"><EmptyState title="Admin archive unavailable" description="Log in with an administrator account, or check that the API and database are available." action={<Link className="button" href="/me">Go to login</Link>} /></section>
+        <section className="panel"><EmptyState title="Admin archive unavailable" description="Check your administrator account and try again." action={<Link className="button" href="/me">Go to login</Link>} /></section>
       ) : (
         <>
           <section className="stat-row" aria-label="Message archive summary">
@@ -74,7 +73,7 @@ export default async function MessageArchivePage({ searchParams }: { searchParam
 
           <section className="panel">
             <div className="panel-header">
-              <div className="panel-heading"><h2>{archive.query === "" ? "All captured messages" : `Results for “${archive.query}”`}</h2><p>Newest retained rows first</p></div>
+              <div className="panel-heading"><h2>{archive.query === "" ? "All captured messages" : `Results for “${archive.query}”`}</h2><p>Newest captures first</p></div>
               <StatusPill>{formatCount(archive.pagination.totalMatches)} matches</StatusPill>
             </div>
             {archive.messages.length === 0 ? (
@@ -99,14 +98,14 @@ export default async function MessageArchivePage({ searchParams }: { searchParam
                           <td className="time-cell">{formatDateTime(message.sentAt ?? message.receivedAt)}</td>
                           <td>
                             <div className="cell-stack">
-                              {message.chatterLogin == null ? <strong>Unknown chatter</strong> : <Link href={`/chatters/${message.chatterLogin}`}><strong>{message.chatterLogin}</strong></Link>}
-                              <span>{message.chatterUserId ?? "No hydrated user ID"}</span>
+                              {message.chatterLogin == null ? <strong>Unknown chatter</strong> : <Link prefetch={false} href={`/chatters/${message.chatterLogin}`}><strong>{message.chatterLogin}</strong></Link>}
+                              <span>{message.chatterUserId ?? "ID unavailable"}</span>
                             </div>
                           </td>
                           <td>
                             <div className="cell-stack">
-                              {message.broadcasterLogin == null ? <strong>{message.broadcasterUserId}</strong> : <Link href={`/channels/${message.broadcasterLogin}`}><strong>{message.broadcasterDisplayName ?? message.broadcasterLogin}</strong></Link>}
-                              {message.twitchStreamId == null ? <span>No linked stream</span> : <Link href={`/streams/${message.twitchStreamId}`}>{message.streamTitle ?? `Stream ${message.twitchStreamId}`}</Link>}
+                              {message.broadcasterLogin == null ? <strong>{message.broadcasterUserId}</strong> : <Link prefetch={false} href={`/channels/${message.broadcasterLogin}`}><strong>{message.broadcasterDisplayName ?? message.broadcasterLogin}</strong></Link>}
+                              {message.twitchStreamId == null ? <span>No linked stream</span> : <Link prefetch={false} href={`/streams/${message.twitchStreamId}`}>{message.streamTitle ?? `Stream ${message.twitchStreamId}`}</Link>}
                             </div>
                           </td>
                           <td className="message-cell">{isRedacted ? <span className="muted">Message text redacted by retention or privacy controls.</span> : message.rawText}</td>

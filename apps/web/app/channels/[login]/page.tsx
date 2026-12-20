@@ -27,20 +27,19 @@ export default async function ChannelPage({ params, searchParams }: { params: Pr
   const streamPath = `${pathname}/streams?${channelViewQuery({ ...view, day: undefined })}`;
   const chatDays = overview.daily.filter((day) => day.messageCount > 0);
   const busiestChat = [...chatDays].sort((a, b) => b.messageCount - a.messageCount)[0];
-  const maxMessages = busiestChat?.messageCount ?? 1;
   const categoryShare = overview.categorySeconds === 0 || topCategories[0] == null ? 0 : Math.round(topCategories[0].liveSeconds / overview.categorySeconds * 100);
   return <div className="channel-overview">
     {view.invalid ? <p className="data-note" role="status">Some view options were invalid. Showing the valid period and selections below.</p> : null}
     {liveSession == null ? null : <div className="channel-live">
-      <div className="channel-live-copy"><StreamStatusBadge stream={liveSession} now={now} /><strong>{liveSession.latestTitle ?? "Latest stream session"}</strong><span className="muted">{liveSession.latestCategoryName} · Seen live {formatRelativeTime(liveSession.lastSeenLiveAt, now)}</span></div>
-      <Link className="button button-secondary button-compact" href={channelStreamHref(liveSession.twitchStreamId, returnTo)} prefetch={false}>View stream ↗</Link>
+      <div className="channel-live-copy"><StreamStatusBadge stream={liveSession} now={now} /><strong>{liveSession.latestTitle ?? "Latest stream session"}</strong><span className="muted">{liveSession.latestCategoryName == null ? "" : `${liveSession.latestCategoryName} · `}Seen live {formatRelativeTime(liveSession.lastSeenLiveAt, now)}</span></div>
+      <Link className="button button-secondary button-compact" href={channelStreamHref(liveSession.twitchStreamId, returnTo)} prefetch={false}>View stream</Link>
     </div>}
     {controls}
     <section className="stat-row stream-summary channel-metrics" aria-label={`Channel summary for ${overview.fromDay} to ${overview.toDay}`}>
-      <MetricCard label="Average viewers" value={formatCount(totals?.viewerCountAvg)} detail="During observed stream time" />
-      <MetricCard label="Peak viewers" value={formatCount(totals?.viewerCountMax)} detail="Highest observed audience" />
-      <MetricCard label="Hours streamed" value={totals == null ? "—" : `${formatCount(Math.round(totals.liveSeconds / 3600 * 10) / 10)}h`} detail="Stream time within this period" />
-      <MetricCard label="Streams" value={formatCount(totals?.streamCount)} detail="Started in this period" />
+      <MetricCard label="Average viewers" value={formatCount(totals?.viewerCountAvg)} />
+      <MetricCard label="Peak viewers" value={formatCount(totals?.viewerCountMax)} />
+      <MetricCard label="Hours streamed" value={totals == null ? "—" : `${formatCount(Math.round(totals.liveSeconds / 3600 * 10) / 10)}h`} />
+      <MetricCard label="Streams started" value={formatCount(totals?.streamCount)} />
     </section>
     <ViewerTrendChart key={`${overview.fromDay}:${overview.toDay}`} overview={overview} login={login} />
     <div className="channel-discovery-grid">
@@ -64,11 +63,6 @@ export default async function ChannelPage({ params, searchParams }: { params: Pr
         <div className="panel-header"><div className="panel-heading"><h2>Chat activity</h2><p>From captured chat · Selected {view.days} days</p></div></div>
         {chatDays.length === 0 ? <EmptyState title="No chat activity recorded" description="Chat isn’t captured for every stream. This doesn’t mean nobody was chatting." /> : <div className="channel-chat-body">
           <div className="channel-chat-total"><strong>{formatCount(totals?.messageCount)}</strong><span>messages captured</span></div>
-          <div className="channel-chat-bars" role="img" aria-label={`Messages were captured on ${chatDays.length} days in this period.`}>{Array.from({ length: view.days }, (_, index) => {
-            const day = new Date(Date.parse(overview.fromDay) + index * 86_400_000).toISOString().slice(0, 10);
-            const messages = overview.daily.find((record) => record.day === day)?.messageCount ?? 0;
-            return <span key={day} style={{ height: `${Math.max(4, messages / maxMessages * 100)}%` }} data-empty={messages === 0} />;
-          })}</div>
           <div className="channel-chat-fact"><span>Days with captured chat</span><strong>{formatCount(chatDays.length)}</strong></div>
           {busiestChat == null ? null : <div className="channel-chat-fact"><span>Busiest day<small>{busiestChat.day}</small></span><strong>{formatCount(busiestChat.messageCount)}<small>messages</small></strong></div>}
           <p className="channel-caption">Captured activity can include Shared Chat. It doesn’t measure unique viewers or time spent watching.</p>
@@ -76,7 +70,7 @@ export default async function ChannelPage({ params, searchParams }: { params: Pr
       </section>
     </div>
     <section className="panel channel-recent">
-      <div className="panel-header"><div className="panel-heading"><h2>Recent streams</h2><p>The latest from this channel · Across all dates</p></div><Link className="text-link" href={streamPath} prefetch={false}>All streams →</Link></div>
+      <div className="panel-header"><div className="panel-heading"><h2>Recent streams</h2><p>The latest from this channel · Across all dates</p></div><Link className="text-link" href={streamPath} prefetch={false}>Compare streams</Link></div>
       {overview.recentSessions.length === 0 ? <EmptyState title="No streams recorded yet" description="Recent streams will appear here when this channel goes live." /> : <div className="channel-recent-grid">{overview.recentSessions.slice(0, 3).map((session) => <Link className="channel-recent-card" key={session.twitchStreamId} href={channelStreamHref(session.twitchStreamId, returnTo)} prefetch={false}>
         <CategoryArt id={session.latestCategoryId} />
         <div><span className="channel-recent-date">{session.endedAt == null ? <StreamStatusBadge stream={session} now={now} /> : <time dateTime={session.startedAt}>{formatDateTime(session.startedAt)}</time>}</span>

@@ -5,6 +5,7 @@ import { earliestChannelPeriodEnd, isChannelDay } from "@twitch-tracker/shared";
 import type { ChannelSession, DetailPage } from "@twitch-tracker/shared";
 import { getApiData, getDetailPageNumber, getPublicApiInit } from "../../../api-client";
 import { DetailPagination, DetailUnavailable } from "../../../detail-ui";
+import { StreamComparison } from "./comparison";
 import { ChannelSessionList } from "../session-list";
 import { channelViewQuery, readChannelView, type ChannelSearch } from "../channel-view";
 import { EmptyState } from "../../../ui";
@@ -38,6 +39,7 @@ export default async function ChannelStreamsPage({ params, searchParams }: { par
       <label>Active on (UTC)<input type="date" name="day" key={day ?? "all"} defaultValue={day} min="2010-10-04" max={today} required /></label><button className="button button-secondary" type="submit">Find streams</button>
     </form>
     {search.day != null && day == null ? <p className="data-note" role="status">That date was invalid. Showing all dates; choose a valid UTC day to filter.</p> : null}
+    {sessions == null ? null : <StreamComparison sessions={sessions.items} search={search} returnTo={returnTo} />}
     {sessions == null ? <DetailUnavailable /> : sessions.items.length === 0 ? <EmptyState title={day == null ? "No sessions on this page" : `No streams on ${day}${page > 1 ? " on this page" : ""}`} description="Try another date or browse all observed streams." action={<Link className="button button-secondary" href={allStreams} prefetch={false}>Browse all streams</Link>} /> : <><ChannelSessionList sessions={sessions.items} returnTo={returnTo} /><DetailPagination page={sessions.page} hasMore={sessions.hasMore} pathname={pathname} filters={filters} /></>}
   </section>;
 }

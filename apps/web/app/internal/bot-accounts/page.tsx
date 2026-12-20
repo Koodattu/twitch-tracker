@@ -39,8 +39,8 @@ type InternalBotAccount = {
 export default async function BotAccountsPage() {
   const apiInit = await getAuthenticatedApiInit();
   const accounts = await getApiData<InternalBotAccount[]>("/api/internal/bot-accounts", apiInit);
-  const activeAccounts = accounts?.filter((account) => account.enabled).length ?? 0;
-  const configuredCapacity = accounts?.filter((account) => account.enabled).reduce((sum, account) => sum + account.maxJoinedRooms, 0) ?? 0;
+  const activeAccounts = accounts?.filter((account) => account.enabled) ?? [];
+  const configuredCapacity = activeAccounts.reduce((sum, account) => sum + account.maxJoinedRooms, 0);
   const effectiveCapacity = accounts?.reduce((sum, account) => sum + account.effectiveCapacity, 0) ?? 0;
   const blockedChannels = accounts?.flatMap((account) => account.blockedChannels.map((channel) => ({
     ...channel,
@@ -60,7 +60,6 @@ export default async function BotAccountsPage() {
   return (
     <>
       <section className="page-title page-title-wide">
-        <span className="eyebrow">Admin · Operations</span>
         <div className="page-heading-row"><div><h1>Bot accounts</h1><p>Twitch will ask you to authorize every connection. Confirm that Twitch shows the dedicated bot account before approving.</p></div><a className="button" href="/api/internal/bot-accounts/oauth/start">Connect bot account</a></div>
       </section>
 
@@ -70,13 +69,13 @@ export default async function BotAccountsPage() {
         <>
           <section className="stat-row" aria-label="Bot account summary">
             <MetricCard label="Connected accounts" value={formatCount(accounts.length)} />
-            <MetricCard label="Enabled accounts" value={formatCount(activeAccounts)} />
+            <MetricCard label="Enabled accounts" value={formatCount(activeAccounts.length)} />
             <MetricCard label="Join capacity" value={formatCount(effectiveCapacity)} detail={`${formatCount(configuredCapacity)} rooms configured`} />
             <MetricCard label="Blocked channels" value={formatCount(channelGroups.length)} detail={`${formatCount(blockedChannels.length)} bot and channel pairs`} />
           </section>
 
           <section className="panel">
-            <div className="panel-header"><div className="panel-heading"><h2>Account pool</h2><p>Token values are never exposed in this response</p></div><StatusPill>{accounts.length} accounts</StatusPill></div>
+            <div className="panel-header"><div className="panel-heading"><h2>Account pool</h2></div><StatusPill>{accounts.length} accounts</StatusPill></div>
             {accounts.length === 0 ? <EmptyState title="No bot accounts connected" description="Connect a dedicated Twitch bot identity before enabling chat ingestion." action={<a className="button" href="/api/internal/bot-accounts/oauth/start">Connect bot account</a>} /> : (
               <div className="table-scroll" role="region" aria-label="Bot account pool" tabIndex={0}><table className="table"><thead><tr><th scope="col">Account</th><th scope="col">State</th><th scope="col">Capacity</th><th scope="col">Blocked</th><th scope="col">Token</th><th scope="col">Scopes</th><th scope="col">Updated</th></tr></thead><tbody>
                 {accounts.map((account) => (

@@ -1,4 +1,6 @@
-.channel-heading { gap: 12px; }
+.channel-heading { gap: 4px; }
+.channel-heading .text-link { font-size: 13px; color: var(--accent-bright); }
+.channel-heading h1 { font-size: clamp(24px, 3vw, 36px); }
 .channel-heading .page-heading-row { align-items: center; }
 .channel-about { color: var(--muted); font-size: 12px; }
 .channel-about summary, .channel-methodology summary { width: fit-content; padding-block: 10px; cursor: pointer; }
@@ -26,10 +28,10 @@
 .channel-period-date input, .channel-history-filter input, .channel-share-result input { min-height: 44px; max-width: 100%; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--background-soft); color: var(--foreground); font: inherit; color-scheme: dark; }
 .channel-history-filter { padding: 16px 22px; border-bottom: 1px solid var(--line); }
 .channel-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.channel-metrics .stat { min-height: 112px; padding: 20px; gap: 8px; }
+.channel-metrics .stat { min-height: 82px; padding: 14px 18px; gap: 8px; }
 .channel-metrics .stat:first-child { background: linear-gradient(125deg, #a970ff12, transparent), var(--panel); }
 .channel-metrics .stat:first-child .stat-value { color: var(--accent-bright); }
-.channel-metrics .stat-value { font-size: clamp(28px, 3.6vw, 42px); letter-spacing: -0.05em; }
+.channel-metrics .stat-value { font-size: clamp(24px, 3vw, 32px); letter-spacing: -0.05em; }
 .channel-metrics .stat-label { font-size: 12px; font-weight: 600; }
 .channel-overview .panel-header { padding: 18px 22px; }
 .channel-overview .panel-heading h2 { font-size: 16px; }
@@ -57,9 +59,6 @@
 .channel-chat-total { display: grid; gap: 5px; }
 .channel-chat-total strong { font-size: 34px; font-weight: 650; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
 .channel-chat-total > span { color: var(--muted); font-size: 12px; }
-.channel-chat-bars { display: flex; align-items: end; height: 62px; gap: 3px; }
-.channel-chat-bars > span { flex: 1; min-width: 0; background: var(--accent); border-radius: 2px 2px 0 0; opacity: 0.75; }
-.channel-chat-bars > span[data-empty="true"] { background: var(--line-strong); }
 .channel-chat-fact { display: flex; align-items: start; justify-content: space-between; gap: 12px; padding-top: 15px; border-top: 1px solid var(--line); font-size: 12px; }
 .channel-chat-fact > span { color: var(--muted-strong); }
 .channel-chat-fact > strong { font-variant-numeric: tabular-nums; text-align: right; }
@@ -114,10 +113,13 @@
 }
 @media (max-width: 720px) {
   .channel-overview { gap: 18px; }
-  .channel-heading .page-heading-row { align-items: flex-start; }
-  .channel-live { align-items: flex-start; flex-direction: column; gap: 12px; }
+  .channel-heading .page-heading-row { align-items: center; flex-flow: row wrap; gap: 8px; }
+  .channel-live { gap: 10px; padding: 10px 12px; }
+  .channel-live-copy { gap: 6px; }
+  .channel-heading .identity-heading { gap: 10px; }
+  .channel-heading .button { font-size: 12px; padding: 8px; }
   .channel-period { flex-wrap: wrap; gap: 5px; }
-  .channel-metrics .stat { min-height: 98px; padding: 16px; }
+  .channel-metrics .stat { min-height: 78px; padding: 12px; }
   .channel-metrics .stat-value { font-size: 32px; }
   .channel-overview .panel-header { padding: 16px; flex-wrap: wrap; }
   .channel-category-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 16px; gap: 24px 16px; }
@@ -133,4 +135,17 @@
   .channel-chart-values { gap: 8px 16px; }
   .channel-chart-legend { padding-inline: 16px; }
   .channel-chart-footer { padding-inline: 16px; }
+}
+
+.stream-compare { padding: 14px 20px; border-bottom: 1px solid var(--line); }
+.stream-compare form { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.stream-compare label { display: grid; flex: 1 1 230px; gap: 6px; min-width: 0; color: var(--muted-strong); font-size: 13px; }
+.stream-compare select { width: 100%; min-width: 0; background: var(--background-soft); color: var(--foreground); min-height: 44px; padding: 8px; border-radius: 8px; border: 1px solid var(--line-strong); }
+.stream-compare table { width: 100%; table-layout: fixed; margin-top: 16px; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.stream-compare :is(th, td) { text-align: right; border-bottom: 1px solid var(--line); padding: 12px 4px; overflow-wrap: anywhere; }
+.stream-compare th:first-child { text-align: left; color: var(--muted-strong); font-weight: 500; }
+.stream-compare a { color: var(--accent-bright); }
+@media (max-width: 600px) {
+  .stream-compare { padding: 12px; }
+  .stream-compare table { font-size: 12px; }
 }

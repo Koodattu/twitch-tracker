@@ -15,7 +15,7 @@ export function AppHeader({ viewer, authConfigured, loading = false }: { viewer:
   const pathname = usePathname();
   const viewerName = viewer?.displayName ?? viewer?.login ?? "Twitch user";
   const links = [
-    { href: "/", label: "Live" },
+    { href: "/", label: "Streams" },
     { href: "/channels", label: "Channels" },
     { href: "/communities", label: "Communities" },
     { href: "/me", label: viewer == null ? "My data" : "My activity" },
@@ -38,7 +38,7 @@ export function AppHeader({ viewer, authConfigured, loading = false }: { viewer:
 
         <nav className="nav" aria-label="Primary navigation">
           {links.map((link) => {
-            const isActive = link.href === "/" ? pathname === "/" : pathname.startsWith(link.href);
+            const isActive = link.href === "/" ? pathname === "/" || pathname.startsWith("/streams/") : pathname.startsWith(link.href);
             return (
               <Link className={isActive ? "nav-link nav-link-active" : "nav-link"} href={link.href} key={link.href} aria-current={isActive ? "page" : undefined}>
                 {link.label}
@@ -53,9 +53,7 @@ export function AppHeader({ viewer, authConfigured, loading = false }: { viewer:
           ) : viewer == null ? (
             authConfigured ? (
               <a className="button button-compact" href="/api/auth/twitch/start">Log in with Twitch</a>
-            ) : (
-              <Link className="button button-secondary button-compact" href="/me">Twitch login</Link>
-            )
+            ) : null
           ) : (
             <Link className="account-link" href="/me" aria-label={`Open account for ${viewerName}`}>
               <Avatar name={viewerName} src={viewer.profileImageUrl} size="small" />

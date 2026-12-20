@@ -26,3 +26,16 @@ export function summarizeLiveObservations(streams: LiveStreamSummary[], now: Dat
     chatTrackedCount: recent.filter((stream) => stream.isChatTracked).length
   };
 }
+
+export function rankLiveStreams(streams: LiveStreamSummary[], now: Date, order: "viewers" | "newest" | "chat") {
+  const candidates = order === "chat"
+    ? streams.filter(stream => stream.isChatTracked && isRecentObservation(stream.lastSeenLiveAt, now))
+    : streams;
+  // Preserve API tie order. Old audience samples must not outrank a fresh zero.
+  const tier = (stream: LiveStreamSummary) => {
+    if (!isRecentObservation(stream.lastSeenLiveAt, now)) return 2;
+    return order === "newest" || (stream.viewerCount != null && isRecentObservation(stream.viewerObservedAt, now)) ? 0 : 1;
+  };
+  return [...candidates].sort((a, b) => tier(a) - tier(b)
+    || (order === "newest" ? Date.parse(b.startedAt) - Date.parse(a.startedAt) : 0));
+}

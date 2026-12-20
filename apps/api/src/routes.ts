@@ -41,7 +41,7 @@ import {
   type DbClient
 } from "@twitch-tracker/db";
 import { createEventSubEnvelope, eventSubHeaders, exchangeTwitchAuthorizationCode, FetchHelixAdapter, isEventSubMessageTimestampFresh, refreshTwitchUserAccessToken, TwitchAuthError, validateTwitchAccessToken, verifyEventSubSignature } from "@twitch-tracker/twitch";
-import { and, desc, eq, getTableColumns, gt, ilike, inArray, isNotNull, isNull, lt, max, min, or, sql } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, gt, ilike, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
@@ -117,42 +117,98 @@ const livePageFloor = (rows: number) => sql`${chatMessages.receivedAt} >= coales
   order by received_at desc offset ${rows - 1} limit 1
 ), '-infinity'::timestamptz)`;
 
-// The Nth live time is a safe inclusive lower bound even with ties or late arrivals.
-// Materialize each bounded page before joining the archive blocks and user metadata.
-const recentChatterMessages = async (db: DbClient, chatterId: string, limit: 100 | 500) => {
+// Aggregate by archive block before joining channels. Count distinct channel
+// keys after the union so a channel in both tiers contributes only once.
+async function chatterActivity(db: DbClient, chatterId: string, limit: 100 | 500) {
   const result = await db.execute<{
-    messageId: string; broadcasterUserId: string; broadcasterLogin: string | null;
-    broadcasterDisplayName: string | null; twitchStreamId: string | null;
+    archiveFloor: string | null; messageCount: number; channelCount: number; firstMessageAt: string | null; lastMessageAt: string | null;
+  }>(sql`
+    with archived as (
+      select block_id,count(*) as messages,min(received_at) as first_at,max(received_at) as last_at
+      from chat_archive_entries where chatter_user_id=encode_external_key(${chatterId})
+      group by block_id
+    ), totals as (
+      select broadcaster_user_id,count(*) as messages,min(received_at) as first_at,max(received_at) as last_at
+      from chat_message_records where chatter_user_id=encode_external_key(${chatterId})
+      group by broadcaster_user_id
+      union all
+      select b.broadcaster_user_id,a.messages,a.first_at,a.last_at
+      from archived a join chat_archive_blocks b on b.id=a.block_id
+    )
+    select coalesce(sum(messages),0)::int as "messageCount",
+      count(distinct broadcaster_user_id)::int as "channelCount",
+      min(first_at) as "firstMessageAt",max(last_at) as "lastMessageAt",
+      -- Once these blocks cover a page, their earliest time is a candidate
+      -- floor even if the blocks were packed in a different order.
+      (select max(first_at)::text from (
+        select first_at,sum(messages) over (order by first_at desc) as covered from archived
+      ) ranked where covered >= ${limit}) as "archiveFloor"
+    from totals
+  `);
+  const { archiveFloor, firstMessageAt, lastMessageAt, ...counts } = result.rows[0]!;
+  const summary = {
+    ...counts,
+    firstMessageAt: firstMessageAt == null ? null : new Date(firstMessageAt).toISOString(),
+    lastMessageAt: lastMessageAt == null ? null : new Date(lastMessageAt).toISOString()
+  };
+  let recentMessages = await recentChatterMessages(db, chatterId, limit, archiveFloor);
+  // Erasure or retention between the two statements can invalidate the hint.
+  // The combined page must fill above it or we retry without it.
+  if (archiveFloor != null && recentMessages.length < limit) {
+    recentMessages = await recentChatterMessages(db, chatterId, limit, null);
+  }
+  return { summary, recentMessages };
+}
+
+// The Nth live time is a safe inclusive lower bound even with ties or late arrivals.
+// Drive the archive probe from that bound, then look up only the winning rows.
+const recentChatterMessages = async (db: DbClient, chatterId: string, limit: 100 | 500, archiveFloor: string | null) => {
+  const result = await db.execute<{
+    messageId: Buffer; broadcasterUserId: string; broadcasterLogin: string | null;
+    broadcasterDisplayName: string | null; twitchStreamId: Buffer | null;
     sentAt: string | null; receivedAt: string; rawText: string | null; source: string; messageType?: string;
   }>(sql`
     with recent as materialized (
-      select twitch_message_id,received_at,sent_at,raw_text,source,message_type,broadcaster_user_id,twitch_stream_id
+      select twitch_message_id,received_at,sent_at,raw_text,source,message_type,broadcaster_user_id,twitch_stream_id,null::int as block_id
       from chat_message_records where chatter_user_id=encode_external_key(${chatterId})
+        ${archiveFloor == null ? sql`` : sql`and received_at >= ${archiveFloor}::timestamptz`}
       order by received_at desc,twitch_message_id desc limit ${limit}
-    ), past as materialized (
-      select twitch_message_id,received_at,sent_at,raw_text,block_id
-      from chat_archive_entries where chatter_user_id=encode_external_key(${chatterId})
-        and received_at>=coalesce((select min(received_at) from recent having count(*)=${limit}),'-infinity'::timestamptz)
-      order by received_at desc,twitch_message_id desc limit ${limit}
+    ), past as (
+      select e.*
+      from (select case when count(*)=${limit} then min(received_at) else coalesce(${archiveFloor}::timestamptz,'-infinity') end as since
+        from recent) bounds
+      cross join lateral (
+        select twitch_message_id,received_at,sent_at,raw_text,block_id
+        from chat_archive_entries
+        where chatter_user_id=encode_external_key(${chatterId}) and received_at>=bounds.since
+        order by received_at desc,twitch_message_id desc limit ${limit}
+      ) e
     ), page as (
       select * from recent
       union all
-      select e.twitch_message_id,e.received_at,e.sent_at,e.raw_text,'','',b.broadcaster_user_id,b.twitch_stream_id
-      from past e join chat_archive_blocks b on b.id=e.block_id
+      select e.twitch_message_id,e.received_at,e.sent_at,e.raw_text,'','',null,null,e.block_id
+      from past e
       order by received_at desc,twitch_message_id desc limit ${limit}
     )
-    select decode_chat_message_id(m.twitch_message_id) as "messageId",
-      decode_external_key(m.broadcaster_user_id) as "broadcasterUserId",
+    select m.twitch_message_id as "messageId",
+      u.twitch_user_id as "broadcasterUserId",
       u.login as "broadcasterLogin",u.display_name as "broadcasterDisplayName",
-      decode_external_key(m.twitch_stream_id) as "twitchStreamId",
+      coalesce(m.twitch_stream_id,b.twitch_stream_id) as "twitchStreamId",
       m.sent_at as "sentAt",m.received_at as "receivedAt",m.raw_text as "rawText",
-      decode_common_label(m.source,'irc') as source
-      ${limit === 500 ? sql`,decode_common_label(m.message_type,'privmsg') as "messageType"` : sql``}
-    from page m left join twitch_users u on u.storage_key=m.broadcaster_user_id
+      m.source
+      ${limit === 500 ? sql`,m.message_type as "messageType"` : sql``}
+    from page m left join lateral (
+      select broadcaster_user_id,twitch_stream_id from chat_archive_blocks where id=m.block_id limit 1
+    ) b on true
+    join twitch_users u on u.storage_key=coalesce(m.broadcaster_user_id,b.broadcaster_user_id)
     order by m.received_at desc,m.twitch_message_id desc
   `);
   return result.rows.map(message => ({
     ...message,
+    messageId: chatMessages.twitchMessageId.mapFromDriverValue(message.messageId),
+    twitchStreamId: message.twitchStreamId == null ? null : chatMessages.twitchStreamId.mapFromDriverValue(message.twitchStreamId),
+    source: chatMessages.source.mapFromDriverValue(message.source),
+    ...(message.messageType == null ? {} : { messageType: chatMessages.messageType.mapFromDriverValue(message.messageType) }),
     sentAt: message.sentAt == null ? null : new Date(message.sentAt).toISOString(),
     receivedAt: new Date(message.receivedAt).toISOString()
   }));
@@ -348,7 +404,7 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
         query.language == null ? undefined : eq(streamSessions.language, query.language),
         canSeeSuppressed ? undefined : publicSubjectVisibilityCondition
       ))
-      .orderBy(query.status === "ended" ? desc(streamSessions.endedAt) : desc(streamSessions.startedAt))
+      .orderBy(query.status === "ended" ? desc(streamSessions.endedAt) : desc(streamSessions.startedAt), desc(streamSessions.twitchStreamId))
       .limit(query.limit);
 
     return c.json({
@@ -603,7 +659,7 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
     const canSeeSuppressed = await hasAdminAccess(c);
     const db = c.get("db");
     // A channel's history remains discoverable after its Finnish stream ends.
-    const latest = db.selectDistinctOn([streamSessions.broadcasterUserId], {
+    const fields = {
       broadcasterUserId: streamSessions.broadcasterUserId,
       latestStreamId: streamSessions.twitchStreamId,
       latestTitle: streamSessions.latestTitle,
@@ -611,8 +667,27 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
       startedAt: streamSessions.startedAt,
       endedAt: streamSessions.endedAt,
       lastSeenLiveAt: streamSessions.lastSeenLiveAt
+    };
+    const eligible = or(eq(streamSessions.isFinnishEligible, true), isNotNull(streamSessions.finnishMatchReason));
+    const visible = and(isNotNull(twitchUsers.login), sql`${twitchUsers.login} <> ''`,
+      canSeeSuppressed ? undefined : publicSubjectVisibilityCondition);
+    // Look ahead at most ten pages in start-time index order. If these sessions
+    // cover enough visible channels (including pagination's extra row), no earlier
+    // session can change this page. Include all ties and fall back on sparse history.
+    const needed = query.page * detailPageSize + 1;
+    const probeLimit = detailPageSize * 10;
+    const sample = db.select({
+      broadcaster: streamSessions.broadcasterUserId, started: streamSessions.startedAt
     }).from(streamSessions)
-      .where(or(eq(streamSessions.isFinnishEligible, true), isNotNull(streamSessions.finnishMatchReason)))
+      .innerJoin(twitchUsers, eq(streamSessions.broadcasterUserId, twitchUsers.twitchUserId))
+      .leftJoin(subjectPrivacyStates, eq(twitchUsers.twitchUserId, subjectPrivacyStates.twitchUserId))
+      .where(and(eligible, visible))
+      .orderBy(desc(streamSessions.startedAt)).limit(Math.min(needed * 2, probeLimit)).as("sample");
+    const floor = query.q !== "" || needed > probeLimit ? undefined : sql`stream_sessions.started_at >= coalesce((
+      select min(started_at) from ${sample} having count(distinct broadcaster_user_id) >= ${needed}
+    ), '-infinity'::timestamptz)`;
+    const latest = db.selectDistinctOn([streamSessions.broadcasterUserId], fields).from(streamSessions)
+      .where(and(eligible, floor))
       .orderBy(streamSessions.broadcasterUserId, desc(streamSessions.startedAt), desc(streamSessions.twitchStreamId))
       .as("latest_finnish_stream");
     const searchPattern = `%${escapeLikePattern(query.q)}%`;
@@ -626,8 +701,7 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
       .innerJoin(twitchUsers, eq(latest.broadcasterUserId, twitchUsers.twitchUserId))
       .leftJoin(subjectPrivacyStates, eq(twitchUsers.twitchUserId, subjectPrivacyStates.twitchUserId))
       .where(and(
-        isNotNull(twitchUsers.login), sql`${twitchUsers.login} <> ''`,
-        canSeeSuppressed ? undefined : publicSubjectVisibilityCondition,
+        visible,
         query.q === "" ? undefined : or(
           ilike(twitchUsers.login, searchPattern), ilike(twitchUsers.displayName, searchPattern),
           ilike(latest.latestTitle, searchPattern), ilike(latest.latestCategoryName, searchPattern)
@@ -972,28 +1046,12 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
       return c.json({ error: { code: "unauthorized", message: "Log in with Twitch to view your data." } }, 401);
     }
 
-    const [summary] = await c
-      .get("db")
-      .select({
-        messageCount: sql<number>`count(*)::int`,
-        channelCount: sql<number>`count(distinct ${chatMessages.broadcasterUserId})::int`,
-        firstMessageAt: min(chatMessages.receivedAt),
-        lastMessageAt: max(chatMessages.receivedAt)
-      })
-      .from(chatMessages)
-      .where(eq(chatMessages.chatterUserId, session.user.twitchUserId));
-
-    const recentMessages = await recentChatterMessages(c.get("db"), session.user.twitchUserId, 100);
+    const { summary, recentMessages } = await chatterActivity(c.get("db"), session.user.twitchUserId, 100);
 
     return c.json({
       data: {
         user: session.user,
-        summary: {
-          messageCount: summary?.messageCount ?? 0,
-          channelCount: summary?.channelCount ?? 0,
-          firstMessageAt: summary?.firstMessageAt?.toISOString() ?? null,
-          lastMessageAt: summary?.lastMessageAt?.toISOString() ?? null
-        },
+        summary,
         recentMessages
       }
     });
@@ -1333,14 +1391,29 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
           ilike(streamSessions.latestTitle, searchPattern)
         );
 
-    const [summary] = await db
-      .select({
-        messageCount: sql<number>`count(*)::int`,
-        chatterCount: sql<number>`count(distinct coalesce(${chatMessages.chatterUserId}, encode_external_key(${chatMessages.chatterLogin})))::int`,
-        channelCount: sql<number>`count(distinct ${chatMessages.broadcasterUserId})::int`,
-        streamCount: sql<number>`count(distinct ${chatMessages.twitchStreamId})::int`
-      })
-      .from(chatMessages);
+    // Count messages per identity without expanding archive metadata. Stream
+    // and channel keys are constant within a block. Ignore empty blocks.
+    const [summary] = (await db.execute<{
+      messageCount: number; chatterCount: number; channelCount: number; streamCount: number;
+    }>(sql`
+      with identities as (
+        select chatter_user_id,chatter_login from chat_message_records
+        union all
+        select chatter_user_id,chatter_login from chat_archive_entries
+      ), people as (
+        select coalesce(chatter_user_id,encode_external_key(chatter_login)) as subject,count(*) as messages
+        from identities group by subject
+      ), broadcasts as (
+        select distinct broadcaster_user_id,twitch_stream_id from chat_message_records
+        union all
+        select broadcaster_user_id,twitch_stream_id from chat_archive_blocks b
+        where exists (select 1 from chat_archive_entries e where e.block_id=b.id)
+      )
+      select coalesce(sum(messages),0)::int as "messageCount",count(subject)::int as "chatterCount",
+        (select count(distinct broadcaster_user_id)::int from broadcasts) as "channelCount",
+        (select count(distinct twitch_stream_id)::int from broadcasts) as "streamCount"
+      from people
+    `)).rows;
 
     const [matches] = searchCondition == null ? [{ count: summary?.messageCount ?? 0 }] : await db
       .select({ count: sql<number>`count(*)::int` })
@@ -1828,17 +1901,7 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
       return c.json({ error: { code: "not_found", message: "Chatter not found." } }, 404);
     }
 
-    const [summary] = await db
-      .select({
-        messageCount: sql<number>`count(*)::int`,
-        channelCount: sql<number>`count(distinct ${chatMessages.broadcasterUserId})::int`,
-        firstMessageAt: min(chatMessages.receivedAt),
-        lastMessageAt: max(chatMessages.receivedAt)
-      })
-      .from(chatMessages)
-      .where(eq(chatMessages.chatterUserId, chatter.twitchUserId));
-
-    const recentMessages = await recentChatterMessages(db, chatter.twitchUserId, 500);
+    const { summary, recentMessages } = await chatterActivity(db, chatter.twitchUserId, 500);
 
     const membershipEvents = await db
       .select({
@@ -1900,12 +1963,7 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
         user: chatter,
         privateMvpProfile: true,
         membershipTotals,
-        summary: {
-          messageCount: summary?.messageCount ?? 0,
-          channelCount: summary?.channelCount ?? 0,
-          firstMessageAt: toIso(summary?.firstMessageAt),
-          lastMessageAt: toIso(summary?.lastMessageAt)
-        },
+        summary,
         recentMessages,
         membershipEvents: membershipEvents.map((event) => ({
           ...event,

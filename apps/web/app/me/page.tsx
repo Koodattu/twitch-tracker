@@ -1,26 +1,13 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { getApiBaseUrl, getApiData, getAuthenticatedApiInit } from "../api-client";
+import { getApiBaseUrl, getApiData, getAuthenticatedApiInit, getViewer } from "../api-client";
 import { ConfirmSubmitButton } from "../confirm-submit-button";
 import { formatCount, formatDateTime, formatStatus } from "../format";
 import { Avatar, EmptyState, MetricCard, StatusPill } from "../ui";
 import { RetryButton } from "../retry-button";
 
 export const metadata: Metadata = { title: "My activity" };
-
-type Me = {
-  user: null | {
-    appUserId: string;
-    twitchUserId: string;
-    login: string;
-    displayName: string | null;
-    profileImageUrl: string | null;
-    isAdmin: boolean;
-  };
-  mode: string;
-  authConfigured: boolean;
-};
 
 type OwnData = {
   summary: {
@@ -86,7 +73,7 @@ async function createPrivacyRequest(formData: FormData) {
 export default async function MePage({ searchParams }: { searchParams: Promise<{ auth?: string; privacy?: string }> }) {
   const query = await searchParams;
   const apiInit = await getAuthenticatedApiInit();
-  const me = await getApiData<Me>("/api/me", apiInit);
+  const me = await getViewer();
   const [ownData, privacyData] = me?.user == null
     ? [null, null]
     : await Promise.all([
@@ -97,9 +84,9 @@ export default async function MePage({ searchParams }: { searchParams: Promise<{
   return (
     <>
       <section className="page-title">
-        <span className="eyebrow">Your Twitch identity</span>
-        <h1>{me?.user == null ? "See what we’ve captured" : "Your activity"}</h1>
-        <p>Review captured messages linked to your Twitch account and manage your privacy requests.</p>
+        <h1>{me?.user == null ? "My data" : "Your activity"}</h1>
+        {me?.user == null ? <p>Sign in to review your captured messages and manage your privacy settings.</p>
+          : <a className="text-link" href="#privacy">Privacy controls and requests</a>}
       </section>
 
       <AuthNotice status={query.auth} />
@@ -110,9 +97,8 @@ export default async function MePage({ searchParams }: { searchParams: Promise<{
       ) : me.user == null ? (
         <section className="login-panel">
           <div className="login-copy">
-            <StatusPill tone="accent">Own data view</StatusPill>
-            <h2>One Twitch sign-in, only your data</h2>
-            <p>The tracker uses Twitch to confirm who you are, then matches that identity to retained chat activity. No email or password is requested.</p>
+            <h2>Sign in with Twitch</h2>
+            <p>Twitch confirms your identity. We don’t ask for your email or password.</p>
             {me?.authConfigured === true ? (
               <a className="button" href="/api/auth/twitch/start">Continue with Twitch</a>
             ) : (
@@ -141,7 +127,7 @@ export default async function MePage({ searchParams }: { searchParams: Promise<{
             </div>
           </section>
 
-          <section className="stat-row" aria-label="Own activity summary">
+          {ownData == null ? null : <section className="stat-row" aria-label="Own activity summary">
             <MetricCard label="Messages captured" value={formatCount(ownData?.summary.messageCount)} detail={ownData?.summary.firstMessageAt == null ? "No retained first message" : `Since ${formatDateTime(ownData.summary.firstMessageAt)}`} />
             <MetricCard label="Channels active" value={formatCount(ownData?.summary.channelCount)} />
             <MetricCard
@@ -149,7 +135,7 @@ export default async function MePage({ searchParams }: { searchParams: Promise<{
               value={ownData?.summary.lastMessageAt == null ? "—" : "Recorded"}
               detail={ownData?.summary.lastMessageAt == null ? undefined : formatDateTime(ownData.summary.lastMessageAt)}
             />
-          </section>
+          </section>}
 
           <section className="panel">
             <div className="panel-header"><div className="panel-heading"><h2>Your recent messages</h2><p>Newest retained messages first</p></div><StatusPill tone={ownData == null ? "danger" : "accent"}>{ownData == null ? "Unavailable" : `${ownData.recentMessages.length} loaded`}</StatusPill></div>
@@ -162,9 +148,9 @@ export default async function MePage({ searchParams }: { searchParams: Promise<{
                 {ownData.recentMessages.map((message) => (
                   <article className="message-item" key={message.messageId}>
                     <div className="message-meta">
-                      <strong>{message.broadcasterLogin == null ? "Unknown channel" : <Link href={`/channels/${message.broadcasterLogin}`}>{message.broadcasterDisplayName ?? message.broadcasterLogin}</Link>}</strong>
+                      <strong>{message.broadcasterLogin == null ? "Unknown channel" : <Link prefetch={false} href={`/channels/${message.broadcasterLogin}`}>{message.broadcasterDisplayName ?? message.broadcasterLogin}</Link>}</strong>
                       <span>{formatDateTime(message.receivedAt)}</span>
-                      {message.twitchStreamId == null ? <span>No linked stream</span> : <Link href={`/streams/${message.twitchStreamId}`}>Open stream session</Link>}
+                      {message.twitchStreamId == null ? <span>No linked stream</span> : <Link prefetch={false} href={`/streams/${message.twitchStreamId}`}>Open stream session</Link>}
                     </div>
                     <p className="message-body">{message.rawText ?? "Message text has been redacted."}</p>
                   </article>
@@ -173,9 +159,9 @@ export default async function MePage({ searchParams }: { searchParams: Promise<{
             )}
           </section>
 
-          <section className="panel">
+          <section className="panel" id="privacy">
             <div className="panel-header">
-              <div className="panel-heading"><h2>Privacy controls</h2><p>Manage future tracking and retained subject data</p></div>
+              <div className="panel-heading"><h2>Privacy controls</h2></div>
               <StatusPill tone={privacyData == null ? "danger" : privacyData.state.trackingOptedOut ? "warning" : "success"}>{privacyData == null ? "Unavailable" : privacyData.state.trackingOptedOut ? "Tracking opted out" : "Tracking allowed"}</StatusPill>
             </div>
             {privacyData == null ? (

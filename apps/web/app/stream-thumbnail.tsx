@@ -10,5 +10,9 @@ export function StreamThumbnail({ src, priority = false }: { src: string | null;
   }
 
   return <img src={src} alt="" width={640} height={360} loading={priority ? "eager" : "lazy"}
+    ref={image => {
+      // A cached failure can arrive before hydration attaches the error handler.
+      if (image?.complete && image.naturalWidth === 0) setFailedSrc(src);
+    }}
     fetchPriority={priority ? "high" : "auto"} decoding="async" onError={() => setFailedSrc(src)} />;
 }

@@ -19,14 +19,14 @@ export default async function StreamLayout({ params, children }: { params: Promi
   const duration = Math.max(0, (new Date(stream.endedAt ?? stream.lastSeenLiveAt).getTime() - new Date(stream.startedAt).getTime()) / 1000);
   return <>
     <section className="page-title page-title-wide stream-page-title">
-      <div className="breadcrumbs"><StreamReturnLink login={stream.broadcasterLogin} /><span>/</span>{stream.broadcasterLogin == null ? <span>{name}</span> : <Link href={`/channels/${stream.broadcasterLogin}`}>{name}</Link>}<span>/</span><span>Stream session</span></div>
+      <div className="breadcrumbs"><StreamReturnLink login={stream.broadcasterLogin} /><span>/</span>{stream.broadcasterLogin == null ? <span>{name}</span> : <Link href={`/channels/${stream.broadcasterLogin}`}>{name}</Link>}</div>
       <div className="page-heading-row">
         <h1>{stream.latestTitle ?? "Stream session"}</h1>
         <StreamStatusBadge stream={stream} now={now} />
       </div>
-      <div className="stream-session-context"><Avatar name={name} src={stream.broadcasterProfileImageUrl} size="small" /><p>{name}{stream.latestCategoryName == null ? "" : ` · ${stream.latestCategoryName}`} · {formatDateTime(stream.startedAt)} · {formatDuration(duration)} {stream.endedAt == null ? "observed" : "duration"}</p></div>
-      {stream.endedAt == null ? <div className="observation-notice">
-        <div><strong>{status === "unconfirmed" ? "Live status is unconfirmed" : "Live at the last observation"}</strong><p>Last seen <time dateTime={stream.lastSeenLiveAt}>{formatDateTime(stream.lastSeenLiveAt)}</time>. {status === "unconfirmed" ? `No live observation in the last ${recentObservationMinutes} minutes; this stream may have ended.` : "This is a snapshot, not a live connection."}</p></div>
+      <div className="stream-session-context"><Avatar name={name} src={stream.broadcasterProfileImageUrl} size="small" /><p>{stream.latestCategoryName == null ? "" : `${stream.latestCategoryName} · `} {formatDateTime(stream.startedAt)} · {formatDuration(duration)} {stream.endedAt == null ? "observed" : "duration"}</p></div>
+      {stream.endedAt == null ? <div className="stream-freshness">
+        <span>Last seen live {formatDateTime(stream.lastSeenLiveAt)}.{status === "unconfirmed" ? ` No observation in the last ${recentObservationMinutes} minutes. The stream may have ended.` : ""}</span>
         <RetryButton label="Refresh data" pendingLabel="Refreshing…" />
       </div> : null}
       <details className="stream-session-details"><summary>Session details</summary><dl>

@@ -130,10 +130,13 @@ export function CommunityExplorer({ map, canLookupChatter = false }: { map: Comm
   const sparseCount = [...degrees.values()].filter(degree => degree > 0 && degree < 3).length;
   const connections = useMemo(() => selected == null ? [] : map.graph.edges.filter((edge) => edge.source === selected || edge.target === selected)
     .map((edge) => ({ ...edge, node: byId.get(edge.source === selected ? edge.target : edge.source)! })), [map, selected, byId]);
-  const matches = useMemo(() => map.graph.nodes.filter((node) =>
-    (group === "all" || (node.community ?? "ungrouped") === group) &&
-    `${name(node)} ${node.login ?? ""}`.toLowerCase().includes(query.trim().toLowerCase()))
-    .sort((a, b) => participants(b) - participants(a) || name(a).localeCompare(name(b))), [map, group, query]);
+  const directory = useMemo(() => map.graph.nodes
+    .map(node => ({ node, text: `${name(node)} ${node.login ?? ""}`.toLowerCase() }))
+    .sort((a, b) => participants(b.node) - participants(a.node) || name(a.node).localeCompare(name(b.node))), [map]);
+  const term = query.trim().toLowerCase();
+  const matches = useMemo(() => directory.filter(({ node, text }) =>
+    (group === "all" || (node.community ?? "ungrouped") === group) && text.includes(term))
+    .map(({ node }) => node), [directory, group, term]);
   const visibleMap = useMemo(() => {
     const revealed = new Set([selected, ...highlighted ?? [], ...connections.map(connection => connection.node.id)]);
     if (group !== "all" || query.trim() !== "") for (const node of matches) revealed.add(node.id);
@@ -175,7 +178,7 @@ export function CommunityExplorer({ map, canLookupChatter = false }: { map: Comm
     return [...result].map(([id, nodes]) => ({ id, nodes: nodes.sort((a, b) => participants(b) - participants(a) || name(a).localeCompare(name(b))) }))
       .sort((a, b) => b.nodes.length - a.nodes.length || a.id.localeCompare(b.id));
   }, [map]);
-  const labels = new Map(communities.map((item) => [item.id, item.nodes.slice(0, 2).map(name).join(" / ")]));
+  const labels = useMemo(() => new Map(communities.map((item) => [item.id, item.nodes.slice(0, 2).map(name).join(" / ")])), [communities]);
   const categorySummaries = useMemo(() => new Map(communities.map((item) => [item.id, summarizeCommunityCategories(item.nodes)])), [communities]);
   const areas = useMemo(() => showAreas ? communities.filter(community => group === "all" || group === community.id).flatMap(community => {
     const area = communityArea(community.nodes, map.graph.edges);
@@ -288,7 +291,7 @@ export function CommunityExplorer({ map, canLookupChatter = false }: { map: Comm
     </svg>
 
     <div className="community-heading"><h1>Chat communities</h1>
-      <p>{formatCount(visibleMap.graph.nodes.length)} of {formatCount(map.graph.nodes.length)} channels shown <span>·</span> {formatCount(communities.length)} communities</p></div>
+      <p>{formatCount(visibleMap.graph.nodes.length)} of {formatCount(map.graph.nodes.length)} channels shown <span>·</span> {formatCount(communities.length)} {communities.length === 1 ? "community" : "communities"}</p></div>
     <div className="community-date"><strong>{reportingDays}-day map</strong><span>Updated {formatDateTime(map.generatedAt)}</span></div>
 
     {map.graph.nodes.length === 0 ? <div className="community-empty community-glass"><EmptyState title="Not enough recorded chat activity" description="No channels meet the activity threshold for this reporting window yet." /></div> :
@@ -349,7 +352,9 @@ export function CommunityExplorer({ map, canLookupChatter = false }: { map: Comm
 
     {requested.length > 0 && selectedNode == null && <div className="community-details community-glass" role="status"><p>The linked channel is unavailable in this map. Find another channel or use Fit map to reset.</p></div>}
     {selectedNode != null && <ChannelDetails key={selectedNode.id} node={selectedNode} connections={connections}
-      community={communities.find(item => item.id === selectedNode.community)?.nodes ?? []}
+      period={`${map.windowStart.slice(0, 10)} to ${reportingEnd} UTC`}
+      communitySize={communities.find(item => item.id === selectedNode.community)?.nodes.length ?? 0}
+      categories={selectedNode.community == null ? null : categorySummaries.get(selectedNode.community) ?? null}
       onSelect={node => select(node, true)} onClose={() => { setSelected(null); svg.current?.focus(); }} />}
 
 

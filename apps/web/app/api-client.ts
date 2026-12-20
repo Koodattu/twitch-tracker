@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { cookies } from "next/headers";
 
 export function getDetailPageNumber(value: string | undefined) {
@@ -49,3 +50,19 @@ export async function getApiData<T>(path: string, init?: RequestInit): Promise<T
     return null;
   }
 }
+
+type Me = {
+  user: null | {
+    appUserId: string;
+    twitchUserId: string;
+    login: string;
+    displayName: string | null;
+    profileImageUrl: string | null;
+    isAdmin: boolean;
+  };
+  mode: string;
+  authConfigured: boolean;
+};
+
+// Only share the account lookup within this React server request.
+export const getViewer = cache(async () => getApiData<Me>("/api/me", await getAuthenticatedApiInit()));

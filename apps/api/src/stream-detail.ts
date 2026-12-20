@@ -47,7 +47,8 @@ export async function getStreamOverview(db: DbClient, streamId: string): Promise
   const [result, events] = await Promise.all([
     db.execute<{ data: Omit<StreamOverview, "events"> }>(sql`
       with source as (
-        select *, lag(bucket_start + make_interval(mins => bucket_minutes)) over (order by bucket_start, bucket_minutes) as previous_end
+        select bucket_start, bucket_minutes, viewer_count_avg, viewer_count_max, message_count, active_chatter_count,
+          lag(bucket_start + make_interval(mins => bucket_minutes)) over (order by bucket_start, bucket_minutes) as previous_end
         from stream_activity_history where twitch_stream_id = encode_external_key(${streamId})
       ), bounds as (
         select min(bucket_start) as first_at, max(bucket_start) as last_at,
@@ -95,6 +96,19 @@ export async function getStreamOverview(db: DbClient, streamId: string): Promise
   return { ...result.rows[0]!.data, events };
 }
 
+// Any N matching rows establish an inclusive floor for the first N results.
+// Probe the live index first, then one likely-recent block. Block IDs do not
+// imply time order. Sparse blocks fall back to the full history.
+function streamMessageFloor(streamId: string, rows: number) {
+  return sql`coalesce(
+    (select received_at from chat_message_records where twitch_stream_id=encode_external_key(${streamId})
+      order by received_at desc offset ${rows - 1} limit 1),
+    (select min(received_at) from chat_archive_entries
+      where block_id=(select max(id) from chat_archive_blocks where twitch_stream_id=encode_external_key(${streamId}) group by twitch_stream_id)
+      having count(*) >= ${rows}),
+    '-infinity'::timestamptz)`;
+}
+
 export async function getStreamDetail(db: DbClient, streamId: string, kind: "observations" | "buckets" | "events" | "messages" | "membership" | "presence", query: z.infer<typeof streamDetailQuerySchema>) {
   const limit = pageSize + 1;
   const offset = (query.page - 1) * pageSize;
@@ -109,16 +123,30 @@ export async function getStreamDetail(db: DbClient, streamId: string, kind: "obs
       joinCount: streamActivityBuckets.joinCount, partCount: streamActivityBuckets.partCount, eventCounts: streamActivityBuckets.eventCounts
     }).from(streamActivityBuckets).where(eq(streamActivityBuckets.twitchStreamId, streamId))
       .orderBy(desc(streamActivityBuckets.bucketStart), desc(streamActivityBuckets.bucketMinutes)).limit(limit).offset(offset), query.page);
-    case "messages": return streamDetailPage(await db.select({
-      messageId: chatMessages.twitchMessageId, chatterLogin: chatMessages.chatterLogin,
-      chatterDisplayName: twitchUsers.displayName, sentAt: chatMessages.sentAt, receivedAt: chatMessages.receivedAt,
-      rawText: chatMessages.rawText, source: chatMessages.source, messageType: chatMessages.messageType
-    }).from(chatMessages).leftJoin(twitchUsers, eq(chatMessages.chatterUserId, twitchUsers.storageKey))
-      .where(and(eq(chatMessages.twitchStreamId, streamId),
-        query.chatter === "" ? undefined : eq(sql`lower(${chatMessages.chatterLogin})`, query.chatter.toLowerCase()),
-        query.from == null ? undefined : gte(chatMessages.receivedAt, new Date(query.from)),
-        query.to == null ? undefined : lt(chatMessages.receivedAt, new Date(query.to))))
-      .orderBy(desc(chatMessages.receivedAt), desc(chatMessages.twitchMessageId)).limit(limit).offset(offset), query.page);
+    case "messages": {
+      const unfiltered = query.chatter === "" && query.from == null && query.to == null;
+      // A single archive block holds at most 256 entries. Keep the floor as a
+      // lateral input so the bounded scan does not fan out to parallel workers.
+      const floor = unfiltered && offset + limit <= 256 ? streamMessageFloor(streamId, offset + limit) : null;
+      const page = db.select({
+        messageId: chatMessages.twitchMessageId, chatterLogin: chatMessages.chatterLogin,
+        chatterUserId: chatMessages.chatterUserId, sentAt: chatMessages.sentAt, receivedAt: chatMessages.receivedAt,
+        rawText: chatMessages.rawText, source: chatMessages.source, messageType: chatMessages.messageType
+      }).from(chatMessages)
+        .where(and(eq(chatMessages.twitchStreamId, streamId),
+          floor == null ? undefined : sql`${chatMessages.receivedAt} >= bounds.since`,
+          query.chatter === "" ? undefined : eq(sql`lower(${chatMessages.chatterLogin})`, query.chatter.toLowerCase()),
+          query.from == null ? undefined : gte(chatMessages.receivedAt, new Date(query.from)),
+          query.to == null ? undefined : lt(chatMessages.receivedAt, new Date(query.to))))
+        .orderBy(desc(chatMessages.receivedAt), desc(chatMessages.twitchMessageId)).limit(limit).offset(offset).as("page");
+      return streamDetailPage(await db.select({
+        messageId: page.messageId, chatterLogin: page.chatterLogin, chatterDisplayName: twitchUsers.displayName,
+        sentAt: page.sentAt, receivedAt: page.receivedAt, rawText: page.rawText, source: page.source, messageType: page.messageType
+      }).from(sql`(select ${floor}::timestamptz as since offset 0) bounds`)
+        .innerJoinLateral(page, sql`true`)
+        .leftJoin(twitchUsers, eq(page.chatterUserId, twitchUsers.storageKey))
+        .orderBy(desc(page.receivedAt), desc(page.messageId)), query.page);
+    }
     case "membership": return streamDetailPage(await db.select({
       id: chatMembershipEvents.id, eventType: chatMembershipEvents.eventType, source: chatMembershipEvents.source,
       confidence: chatMembershipEvents.confidence, chatterLogin: chatMembershipEvents.chatterLogin,

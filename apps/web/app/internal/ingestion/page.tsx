@@ -18,17 +18,14 @@ export default async function IngestionPage() {
   return (
     <>
       <section className="page-title page-title-wide">
-        <span className="eyebrow">Admin · Operations</span>
-        <div className="page-heading-row"><div><h1>Ingestion health</h1><p>Worker freshness, assignment load, recent runs, and EventSub state in one operational view.</p></div><StatusPill tone={status == null ? "danger" : "accent"}>{status == null ? "Unavailable" : formatStatus(status.mode)}</StatusPill></div>
+        <div className="page-heading-row"><div><h1>Ingestion health</h1></div><StatusPill tone={status == null ? "danger" : "accent"}>{status == null ? "Unavailable" : formatStatus(status.mode)}</StatusPill></div>
       </section>
 
       {status == null ? (
         <section className="panel"><EmptyState title="Ingestion status unavailable" description="Log in with an administrator account, or check the API and worker services." action={<Link className="button" href="/me">Go to login</Link>} /></section>
       ) : (
         <>
-          {communityStatus != null && <CommunityBuild initialStatus={communityStatus} />}
           <section className="stat-row" aria-label="Ingestion summary">
-            <MetricCard label="Deployment mode" value={formatStatus(status.mode)} />
             <MetricCard label="Active assignments" value={formatCount(status.activeAssignments)} />
             <MetricCard label="Worker loops" value={formatCount(status.workerHeartbeats.length)} detail="Latest heartbeat per recorded loop" />
             <MetricCard
@@ -47,6 +44,7 @@ export default async function IngestionPage() {
             )}
           </section>
 
+          {communityStatus != null && <CommunityBuild initialStatus={communityStatus} />}
           <section className="panel">
             <div className="panel-header"><div className="panel-heading"><h2>Recent ingestion runs</h2><p>Newest scheduled work first</p></div><StatusPill>{status.recentRuns.length} loaded</StatusPill></div>
             {status.recentRuns.length === 0 ? <EmptyState title="No ingestion runs" description="No recurring worker run has been stored." /> : (
@@ -57,7 +55,7 @@ export default async function IngestionPage() {
           </section>
 
           <section className="panel">
-            <div className="panel-header"><div className="panel-heading"><h2>EventSub subscriptions</h2><p>Desired state and current status for local reconciliation rows</p></div></div>
+            <div className="panel-header"><div className="panel-heading"><h2>EventSub subscriptions</h2><p>Requested and current subscription states</p></div></div>
             {status.eventSubSubscriptions.length === 0 ? <EmptyState title="No EventSub state" description="No subscription state has been recorded." /> : (
               <div className="table-scroll" role="region" aria-label="EventSub subscription states" tabIndex={0}><table className="table table-compact"><thead><tr><th scope="col">Desired</th><th scope="col">Status</th><th scope="col">Count</th></tr></thead><tbody>
                 {status.eventSubSubscriptions.map((subscription) => <tr key={`${subscription.desired}:${subscription.status}`}><td><StatusPill tone={subscription.desired ? "accent" : "neutral"}>{subscription.desired ? "Yes" : "No"}</StatusPill></td><td><StatusPill tone={subscription.status === "enabled" ? "success" : "neutral"}>{formatStatus(subscription.status)}</StatusPill></td><td className="number-cell">{formatCount(subscription.count)}</td></tr>)}

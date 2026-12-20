@@ -15,15 +15,17 @@ export function ViewerTrendChart({ overview, login }: { overview: ChannelOvervie
   const search = useSearchParams();
   const view = readChannelView(channelSearchParams(search), overview.asOf.slice(0, 10));
   const mode = view.measure;
+  const [showFigures, setShowFigures] = useState(false);
   const [width, setWidth] = useState(1000);
   const [hoverDay, setHoverDay] = useState<string | null>(null);
   const [share, setShare] = useState<{ url: string; copied: boolean } | null>(null);
   const chartRef = useRef<HTMLDivElement>(null);
   const pathname = `/channels/${encodeURIComponent(login)}`;
   const dayCount = Math.round((Date.parse(overview.toDay) - Date.parse(overview.fromDay)) / 86_400_000) + 1;
+  const byDay = new Map(overview.daily.map(day => [day.day, day]));
   const days = Array.from({ length: dayCount }, (_, index) => {
     const day = new Date(Date.parse(overview.fromDay) + index * 86_400_000).toISOString().slice(0, 10);
-    return { day, activity: overview.daily.find((record) => record.day === day) };
+    return { day, activity: byDay.get(day) };
   });
   const latest = overview.daily.findLast((day) => mode === "viewers" ? day.viewerCountMax != null : day.messageCount > 0);
   const selectedDay = days.find((point) => point.day === view.day)?.day ?? latest?.day ?? overview.toDay;
@@ -119,14 +121,14 @@ export function ViewerTrendChart({ overview, login }: { overview: ChannelOvervie
           {peakDay == null ? null : <button type="button" onClick={() => focusDay(peakDay.day, "viewers")}>Peak audience: {formatCount(peakDay.viewerCountMax)} · {peakDay.day} ↗</button>}
         </figcaption>
       </figure>}
-      <p className="channel-chart-updated channel-caption">Loaded {formatDateTime(overview.asOf)}. Reload to refresh; captured chat can take a few minutes to update.</p>
-      <details className="channel-daily"><summary>Daily figures · {dayCount} days</summary>
+      <p className="channel-chart-updated channel-caption">Loaded {formatDateTime(overview.asOf)}. Chat can take a few minutes to update.</p>
+      <details className="channel-daily" onToggle={event => setShowFigures(event.currentTarget.open)}><summary>Daily figures · {dayCount} days</summary>
         <p className="channel-caption">The same UTC days and values as the chart. A dash means no observation; zero messages means none captured, not necessarily no chat. Open a day to see its streams.</p>
-        <div className="table-scroll" role="region" aria-label="Daily chart figures" tabIndex={0}><table className="table table-compact">
+        {showFigures ? <div className="table-scroll" role="region" aria-label="Daily chart figures" tabIndex={0}><table className="table table-compact">
           <caption className="sr-only">Channel figures from {overview.fromDay} to {overview.toDay}, UTC</caption>
           <thead><tr><th scope="col">Day (UTC)</th><th scope="col">Avg viewers</th><th scope="col">Peak viewers</th><th scope="col">Stream time</th><th scope="col">Streams started</th><th scope="col">Messages captured</th></tr></thead>
           <tbody>{[...days].reverse().map(({ day, activity }) => <tr key={day} aria-current={day === selectedDay ? "date" : undefined}><th scope="row"><Link href={streamHref(day)} prefetch={false}>{day}</Link></th><td className="number-cell">{formatCount(activity?.viewerCountAvg)}</td><td className="number-cell">{formatCount(activity?.viewerCountMax)}</td><td className="number-cell">{activity == null ? "—" : formatDuration(activity.liveSeconds)}</td><td className="number-cell">{formatCount(activity?.streamCount)}</td><td className="number-cell">{formatCount(activity?.messageCount)}</td></tr>)}</tbody>
-        </table></div>
+        </table></div> : null}
       </details>
     </section>;
 }

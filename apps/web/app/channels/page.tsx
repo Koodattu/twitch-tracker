@@ -20,15 +20,16 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Pro
   const now = new Date();
 
   return <>
-    <section className="page-title page-title-wide">
+    <section className="live-page-header">
+      <div className="page-title">
       <h1>Channels</h1>
-      <p>Find channels with observed Finnish streams, including past broadcasts. Open a channel for its audience trends, categories and stream history.</p>
+      <p>Live and past Finnish streams</p>
+      </div>
+      <ChannelSearch query={query} />
     </section>
-    <ChannelSearch query={query} />
     <section className="panel channel-directory" aria-labelledby="channel-results-heading">
       <div className="panel-header"><div className="panel-heading">
-        <h2 id="channel-results-heading">{query === "" ? "Observed Finnish channels" : `Results for “${query}”`}</h2>
-        <p>Latest Finnish broadcast first · Live status reflects the latest observation.</p>
+        <h2 id="channel-results-heading">{query === "" ? "Latest broadcasts" : `Results for “${query}”`}</h2>
       </div></div>
       {channels == null ? <EmptyState title="Channels are unavailable" description="The channel directory could not be loaded. Try again to keep your search." action={<RetryButton />} />
         : channels.items.length === 0 ? <EmptyState
@@ -40,9 +41,9 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Pro
           return <li className="channel-directory-row" key={channel.twitchUserId}>
             <Link className="channel-directory-identity" href={`/channels/${encodeURIComponent(channel.login)}`} prefetch={false}>
               <Avatar name={name} src={channel.profileImageUrl} />
-              <span><strong>{name}</strong><span>@{channel.login}</span></span>
+              <span><strong>{name}</strong>{name.toLowerCase() === channel.login ? null : <span>@{channel.login}</span>}</span>
             </Link>
-            <div className="channel-directory-broadcast"><span className="muted">Latest Finnish stream</span>
+            <div className="channel-directory-broadcast">
               <Link href={`/streams/${encodeURIComponent(channel.latestStreamId)}`} prefetch={false}>{channel.latestTitle ?? "Untitled stream"}</Link>
               <span className="muted">{channel.latestCategoryName ?? "Category unavailable"}</span>
             </div>

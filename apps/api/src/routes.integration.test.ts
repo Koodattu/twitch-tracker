@@ -404,6 +404,36 @@ describe.skipIf(database == null)("Analytics routes with PostgreSQL", () => {
     }
   });
 
+  it("uses only visible channels for the directory cutoff and keeps ties across pages", async () => {
+    const ids = Array.from({ length: 104 }, (_, index) => `probe-${String(index).padStart(3, "0")}`);
+    await db.insert(twitchUsers).values(ids.map(id => ({ twitchUserId: id, login: id })));
+    await db.insert(streamSessions).values(ids.map((id, i) => ({
+      twitchStreamId: id, broadcasterUserId: id, startedAt: i === 103 ? firstSeen : latestSeen, isFinnishEligible: true
+    })));
+    await db.insert(subjectPrivacyStates).values(ids.slice(0, 53).map(id => ({
+      twitchUserId: id, publicProfileHidden: true
+    })));
+    const first = (await (await app.request("/api/channels")).json()).data;
+    const second = (await (await app.request("/api/channels?page=2")).json()).data;
+    expect(first.hasMore).toBe(true);
+    expect(first.items.map((row: { login: string }) => row.login)).toEqual(ids.slice(53, 103));
+    expect(second.items.map((row: { login: string }) => row.login)).toEqual(["channel", "probe-103"]);
+    await db.delete(subjectPrivacyStates);
+    const visible = (await (await app.request("/api/channels")).json()).data;
+    expect(visible.items.map((row: { login: string }) => row.login)).toEqual(ids.slice(0, 50));
+  });
+
+  it("uses the same latest eligible stream for browsing and searching when start times tie", async () => {
+    await db.insert(streamSessions).values([
+      { twitchStreamId: "tie", broadcasterUserId: "broadcaster", startedAt: firstSeen, isFinnishEligible: true },
+      { twitchStreamId: "later", broadcasterUserId: "broadcaster", startedAt: latestSeen, isFinnishEligible: false }
+    ]);
+    for (const suffix of ["", "?q=channel"]) {
+      const result = await app.request(`/api/channels${suffix}`);
+      expect((await result.json()).data.items).toMatchObject([{ latestStreamId: "tie" }]);
+    }
+  });
+
   it("searches the latest title and category case-insensitively with literal wildcards", async () => {
     await db.update(streamSessions).set({ latestTitle: "Building a 100%_Finnish village", latestCategoryName: "Minecraft" })
       .where(eq(streamSessions.twitchStreamId, "stream"));
@@ -589,6 +619,43 @@ describe.skipIf(database == null)("Analytics routes with PostgreSQL", () => {
     }
   });
 
+  it("counts overlapping channels once and merges chat pages across out-of-order archive blocks", async () => {
+    const earlier = new Date("2020-01-01Z");
+    const newer = new Date("2020-01-02Z");
+    const rows = (prefix: string, receivedAt: Date) => Array.from({ length: 110 }, (_, i) => ({
+      twitchMessageId: prefix + String(i).padStart(3, "0"), twitchStreamId: "stream",
+      broadcasterUserId: "broadcaster", chatterUserId: "chatter", receivedAt
+    }));
+    await pool.query("update chat_archive_control set enabled=true");
+    try {
+      for (const batch of [rows("new", newer), rows("old", earlier)]) {
+        await db.insert(chatMessages).values(batch);
+        expect((await pool.query("select pack_chat_history(110) n")).rows[0].n).toBe(110);
+      }
+    } finally { await pool.query("update chat_archive_control set enabled=false"); }
+    await db.insert(chatMessages).values([
+      { twitchMessageId: "tie", broadcasterUserId: "broadcaster", twitchStreamId: "stream", chatterUserId: "chatter", receivedAt: newer },
+      { twitchMessageId: "other", broadcasterUserId: "chatter", chatterUserId: "chatter", receivedAt: latestSeen, source: "eventsub", messageType: "notice" }
+    ]);
+    const profile = await app.request("/api/private/chatters/chatter", { headers });
+    const data = (await profile.json()).data;
+    expect(data.summary).toEqual({ messageCount: 222, channelCount: 2,
+      firstMessageAt: earlier.toISOString(), lastMessageAt: latestSeen.toISOString() });
+    expect(data.recentMessages[0]).toMatchObject({ messageId: "other", twitchStreamId: null, source: "eventsub", messageType: "notice" });
+    const expected = ["tie", ...rows("new", newer).reverse().map(row => row.twitchMessageId),
+      ...rows("old", earlier).reverse().map(row => row.twitchMessageId)];
+    const own = (await (await app.request("/api/me/data", { headers })).json()).data;
+    expect(own.summary).toEqual(data.summary);
+    expect(own.recentMessages.map((row: { messageId: string }) => row.messageId))
+      .toEqual(["other", ...expected.slice(0, 99)]);
+    for (const page of [1, 2, 3, 5]) {
+      const response = await app.request(`/api/private/streams/stream/messages?page=${page}`, { headers });
+      const result = (await response.json()).data;
+      expect(result.items.map((row: { messageId: string }) => row.messageId)).toEqual(expected.slice((page - 1) * 50, page * 50));
+      expect(result.hasMore).toBe(page < 5);
+    }
+  });
+
   it("serves and erases packed messages across private and administrator history", async () => {
     await db.insert(chatMessages).values([{
       twitchMessageId: "packed", broadcasterUserId: "broadcaster", twitchStreamId: "stream",
@@ -610,6 +677,8 @@ describe.skipIf(database == null)("Analytics routes with PostgreSQL", () => {
     const stream = await app.request("/api/private/streams/stream/messages?chatter=CHATTER", { headers });
     expect((await stream.json()).data.items.map((row: { messageId: string }) => row.messageId)).toEqual(["recent", "packed"]);
     await db.update(appUsers).set({ isAdmin: true }).where(eq(appUsers.twitchUserId, "chatter"));
+    const archive = await app.request("/api/internal/messages", { headers });
+    expect((await archive.json()).data.summary).toEqual({ messageCount: 2, chatterCount: 1, channelCount: 1, streamCount: 1 });
     const search = await app.request("/api/internal/messages?q=archive", { headers });
     expect((await search.json()).data.messages).toMatchObject([{ messageId: "packed" }]);
     const request = (await pool.query("insert into privacy_requests(request_type,subject_twitch_user_id) values('data_deletion','chatter') returning id")).rows[0];

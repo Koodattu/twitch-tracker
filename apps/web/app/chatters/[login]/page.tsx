@@ -1,7 +1,8 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { getApiData, getAuthenticatedApiInit, getPublicApiInit } from "../../api-client";
+import { getApiData, getAuthenticatedApiInit, getViewer } from "../../api-client";
 import { formatCount, formatDateTime, formatStatus } from "../../format";
+import { RetryButton } from "../../retry-button";
 import { Avatar, EmptyState, MetricCard, StatusPill } from "../../ui";
 
 type ChatterSummary = {
@@ -68,25 +69,22 @@ type PrivateChatterProfile = {
   }>;
 };
 
-type ViewerState = {
-  user: null | { isAdmin: boolean; login: string | null };
-  mode: string;
-};
-
 export default async function ChatterPage({ params }: { params: Promise<{ login: string }> }) {
   const { login } = await params;
-  const [apiInit, authenticatedApiInit] = await Promise.all([getPublicApiInit(), getAuthenticatedApiInit()]);
-  const [summary, profile, viewer] = await Promise.all([
-    getApiData<ChatterSummary>(`/api/chatters/${login}`, apiInit),
-    getApiData<PrivateChatterProfile>(`/api/private/chatters/${login}`, authenticatedApiInit),
-    getApiData<ViewerState>("/api/me", authenticatedApiInit)
+  const apiInit = await getAuthenticatedApiInit();
+  const [summary, viewer] = await Promise.all([
+    getApiData<ChatterSummary>(`/api/chatters/${encodeURIComponent(login)}`, apiInit),
+    getViewer()
   ]);
+  const profile = summary?.detailAvailable
+    ? await getApiData<PrivateChatterProfile>(`/api/private/chatters/${encodeURIComponent(login)}`, apiInit)
+    : null;
   const name = profile?.user.displayName ?? profile?.user.login ?? summary?.login ?? login;
   const detailLabel = viewer?.user?.isAdmin === true
     ? "Admin view"
     : profile == null
       ? "Limited public view"
-      : "Your private view";
+      : "Private activity";
 
   return (
     <>
@@ -102,13 +100,11 @@ export default async function ChatterPage({ params }: { params: Promise<{ login:
         <p>Captured chat-room activity associated with this Twitch identity. Presence signals are evidence from chat, never proof of stream viewership.</p>
       </section>
 
-      {summary == null && profile == null ? (
-        <div className="callout callout-warning"><div><strong>Chatter data unavailable</strong><p>This identity may not have been observed, may be hidden by request, or the API may be unavailable.</p></div></div>
-      ) : null}
-
-      {profile == null ? (
+      {summary == null || (summary.detailAvailable && profile == null) ? (
+        <section className="panel"><EmptyState title="Chatter data unavailable" description="Try loading this activity again." action={<RetryButton />} /></section>
+      ) : profile == null ? (
         <section className="panel">
-          <div className="panel-header"><div className="panel-heading"><h2>Detailed activity is private</h2><p>Raw timelines are protected by the API.</p></div><StatusPill>Restricted</StatusPill></div>
+          <div className="panel-header"><div className="panel-heading"><h2>Detailed activity is private</h2></div><StatusPill>Restricted</StatusPill></div>
           <EmptyState
             title={summary?.hiddenBySubjectRequest ? "Hidden by subject request" : "No detailed access"}
             description={summary?.hiddenBySubjectRequest
@@ -119,6 +115,7 @@ export default async function ChatterPage({ params }: { params: Promise<{ login:
         </section>
       ) : (
         <>
+          <nav className="page-actions" aria-label="Chat activity"><a className="text-link" href="#presence">Presence by channel</a><a className="text-link" href="#signals">Recent signals</a></nav>
           <section className="stat-row" aria-label="Chatter summary">
             <MetricCard label="Messages captured" value={formatCount(profile.summary.messageCount)} detail={profile.summary.firstMessageAt == null ? "No first message timestamp" : `Since ${formatDateTime(profile.summary.firstMessageAt)}`} />
             <MetricCard label="Channels active" value={formatCount(profile.summary.channelCount)} />
@@ -139,9 +136,9 @@ export default async function ChatterPage({ params }: { params: Promise<{ login:
                 {profile.recentMessages.map((message) => (
                   <article className="message-item" key={message.messageId}>
                     <div className="message-meta">
-                      <strong>{message.broadcasterLogin == null ? "Unknown channel" : <Link href={`/channels/${message.broadcasterLogin}`}>{message.broadcasterDisplayName ?? message.broadcasterLogin}</Link>}</strong>
+                      <strong>{message.broadcasterLogin == null ? "Unknown channel" : <Link prefetch={false} href={`/channels/${message.broadcasterLogin}`}>{message.broadcasterDisplayName ?? message.broadcasterLogin}</Link>}</strong>
                       <span>{formatDateTime(message.sentAt ?? message.receivedAt)}</span>
-                      {message.twitchStreamId == null ? <span>No linked stream</span> : <Link href={`/streams/${message.twitchStreamId}`}>Open stream session</Link>}
+                      {message.twitchStreamId == null ? <span>No linked stream</span> : <Link prefetch={false} href={`/streams/${message.twitchStreamId}`}>Open stream session</Link>}
                     </div>
                     <p className="message-body">{message.rawText ?? "Message text has been redacted."}</p>
                   </article>
@@ -150,15 +147,15 @@ export default async function ChatterPage({ params }: { params: Promise<{ login:
             )}
           </section>
 
-          <section className="panel">
+          <section className="panel" id="presence">
             <div className="panel-header"><div className="panel-heading"><h2>Chat presence by channel</h2><p>Each JOIN or PART counts as one appearance signal. Time is chat presence, not verified viewing.</p></div></div>
-            <p className="data-note">Duration totals include processed streams older than seven days. Estimated hours use missing-event boundaries; historical records without connection coverage are also estimates. Recent signals are included in appearances.</p>
+            <p className="data-note">Duration totals include processed streams older than seven days. Hours are estimated when events or connection records are missing. Recent signals are included in appearances.</p>
             {profile.membershipTotals.length === 0 ? <EmptyState title="No membership totals" description="No retained membership signals are connected to this chatter." /> : (
               <div className="table-scroll" role="region" aria-label="Chat presence totals by channel" tabIndex={0}>
                 <table className="table">
                   <thead><tr><th scope="col">Channel</th><th scope="col">Appearances</th><th scope="col">Matched hours</th><th scope="col">Estimated hours</th></tr></thead>
                   <tbody>{profile.membershipTotals.map(row => <tr key={row.broadcasterUserId}>
-                    <td>{row.broadcasterLogin == null ? "Unknown channel" : <Link href={`/channels/${row.broadcasterLogin}`}>{row.broadcasterDisplayName ?? row.broadcasterLogin}</Link>}</td>
+                    <td>{row.broadcasterLogin == null ? "Unknown channel" : <Link prefetch={false} href={`/channels/${row.broadcasterLogin}`}>{row.broadcasterDisplayName ?? row.broadcasterLogin}</Link>}</td>
                     <td className="number-cell">{formatCount(row.appearances)}</td>
                     <td className="number-cell">{row.matchedHours.toFixed(2)}</td>
                     <td className="number-cell">{row.estimatedHours.toFixed(2)}</td>
@@ -168,7 +165,7 @@ export default async function ChatterPage({ params }: { params: Promise<{ login:
             )}
           </section>
 
-          <section className="panel">
+          <section className="panel" id="signals">
             <div className="panel-header"><div className="panel-heading"><h2>Recent presence and membership</h2><p>Detailed membership signals are kept for seven days after a stream ends. Older signals become daily summaries.</p></div><StatusPill>{profile.presenceObservations.length + profile.membershipEvents.length} signals</StatusPill></div>
             {profile.presenceObservations.length === 0 && profile.membershipEvents.length === 0 ? (
               <EmptyState title="No presence evidence" description="No retained membership or presence observations are connected to this chatter." />
@@ -180,16 +177,16 @@ export default async function ChatterPage({ params }: { params: Promise<{ login:
                     {profile.presenceObservations.slice(0, 80).map((observation) => (
                       <tr key={observation.id}>
                         <td className="time-cell">{formatDateTime(observation.observedAt)}</td>
-                        <td>{observation.broadcasterLogin == null ? <span className="muted">Unknown</span> : <Link href={`/channels/${observation.broadcasterLogin}`}>{observation.broadcasterDisplayName ?? observation.broadcasterLogin}</Link>}</td>
-                        <td>{observation.twitchStreamId == null ? <span className="muted">Not linked</span> : <Link href={`/streams/${observation.twitchStreamId}`}>Open session</Link>}</td>
+                        <td>{observation.broadcasterLogin == null ? <span className="muted">Unknown</span> : <Link prefetch={false} href={`/channels/${observation.broadcasterLogin}`}>{observation.broadcasterDisplayName ?? observation.broadcasterLogin}</Link>}</td>
+                        <td>{observation.twitchStreamId == null ? <span className="muted">Not linked</span> : <Link prefetch={false} href={`/streams/${observation.twitchStreamId}`}>Open session</Link>}</td>
                         <td><StatusPill>{formatStatus(observation.source)}</StatusPill></td><td className="number-cell">{observation.confidence}%</td>
                       </tr>
                     ))}
                     {profile.membershipEvents.slice(0, 80).map((event) => (
                       <tr key={event.id}>
                         <td className="time-cell">{formatDateTime(event.eventAt ?? event.receivedAt)}</td>
-                        <td>{event.broadcasterLogin == null ? <span className="muted">Unknown</span> : <Link href={`/channels/${event.broadcasterLogin}`}>{event.broadcasterDisplayName ?? event.broadcasterLogin}</Link>}</td>
-                        <td>{event.twitchStreamId == null ? <span className="muted">Not linked</span> : <Link href={`/streams/${event.twitchStreamId}`}>Open session</Link>}</td>
+                        <td>{event.broadcasterLogin == null ? <span className="muted">Unknown</span> : <Link prefetch={false} href={`/channels/${event.broadcasterLogin}`}>{event.broadcasterDisplayName ?? event.broadcasterLogin}</Link>}</td>
+                        <td>{event.twitchStreamId == null ? <span className="muted">Not linked</span> : <Link prefetch={false} href={`/streams/${event.twitchStreamId}`}>Open session</Link>}</td>
                         <td><StatusPill tone={event.eventType === "join" ? "success" : "neutral"}>{formatStatus(event.eventType)} · {formatStatus(event.source)}</StatusPill></td><td className="number-cell">{event.confidence}%</td>
                       </tr>
                     ))}

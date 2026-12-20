@@ -16,16 +16,16 @@ export default async function StreamPage({ params }: { params: Promise<{ streamI
   if (activity == null) return <section className="panel"><EmptyState title="Activity unavailable" description="Stream activity could not be loaded. Try again to refresh this session." action={<RetryButton />} /></section>;
   return <>
     <section className="stat-row stream-summary" aria-label="Stream summary">
-      <MetricCard label="Average viewers" value={formatCount(activity.totals.viewerCountAvg)} detail="Weighted by observed interval length" />
+      <MetricCard label="Average viewers" value={formatCount(activity.totals.viewerCountAvg)} />
       <MetricCard label="Peak viewers" value={formatCount(activity.totals.viewerCountMax)} />
       <MetricCard label="Messages captured" value={formatCount(activity.totals.messageCount)} />
-      <MetricCard label="Peak active chatters" value={formatCount(activity.totals.activeChatterCountMax)} detail="Distinct speakers in one activity interval" />
+      <MetricCard label="Peak active chatters" value={formatCount(activity.totals.activeChatterCountMax)} />
     </section>
     <StreamActivityChart activity={activity} streamId={streamId} />
     <section className="panel">
-      <div className="panel-header"><div className="panel-heading"><h2>Recent events</h2><p>Latest channel events and raids</p></div><AllStreamEventsLink streamId={streamId} /></div>
+      <div className="panel-header"><div className="panel-heading"><h2>Recent events</h2></div><AllStreamEventsLink streamId={streamId} /></div>
       <EventTimeline events={activity.events} />
     </section>
-    <p className="data-note">Chat activity includes captured messages only. Missing observations do not mean the stream or chat was inactive.</p>
+    <p className="data-note">Viewer averages are weighted by interval length. Peak active chatters counts distinct speakers in a single interval.</p>
   </>;
 }
