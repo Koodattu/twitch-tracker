@@ -370,6 +370,24 @@ export const persistRawIrcMessage = async (db: DbClient, botAccountId: string, b
   }
 };
 
+// Shared Chat can deliver a new account to several rooms at once. The
+// derived storage_key is unique too, outside ON CONFLICT (twitch_user_id).
+// Retry only the aborted autocommit upsert, never the wire or chat insert.
+const retryIrcUserUpsert = async (write: () => PromiseLike<unknown>) => {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await write();
+      return;
+    } catch (error) {
+      const cause = error instanceof Error ? error.cause ?? error : error;
+      if (attempt >= 3 || typeof cause !== "object" || cause == null || !("code" in cause)) throw error;
+      const keyRace = cause.code === "23505" && "constraint" in cause
+        && cause.constraint === "twitch_users_storage_key_unique";
+      if (!keyRace && cause.code !== "40P01") throw error;
+    }
+  }
+};
+
 const persistChatMessage = async (
   db: DbClient,
   botAccountId: string,
@@ -386,7 +404,7 @@ const persistChatMessage = async (
   const chatterUserId = message.tags["user-id"];
   const chatterLogin = getUserLogin(message);
   if (chatterUserId != null) {
-    await db
+    await retryIrcUserUpsert(() => db
       .insert(twitchUsers)
       .values({
         twitchUserId: chatterUserId,
@@ -403,7 +421,7 @@ const persistChatMessage = async (
           lastSeenAt: new Date(),
           updatedAt: new Date()
         }
-      });
+      }));
   }
 
   const currentStream = await findCurrentStream(db, broadcaster.twitchUserId);
@@ -664,7 +682,7 @@ const upsertObservedTwitchUser = async (
     updateSet.displayName = input.displayName;
   }
 
-  await db
+  await retryIrcUserUpsert(() => db
     .insert(twitchUsers)
     .values({
       twitchUserId: input.twitchUserId,
@@ -677,7 +695,7 @@ const upsertObservedTwitchUser = async (
     .onConflictDoUpdate({
       target: twitchUsers.twitchUserId,
       set: updateSet
-    });
+    }));
 };
 
 const isAssignmentBlockingNotice = (msgId: string) => {

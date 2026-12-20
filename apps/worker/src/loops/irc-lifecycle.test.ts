@@ -78,7 +78,8 @@ const start = async () => {
   fixture.completion = stop.promise;
   const returning = vi.fn(async () => [{ id: "raw-message" }]);
   const saveMessage = vi.fn(async () => undefined);
-  const values = vi.fn(() => ({ returning, onConflictDoNothing: saveMessage }));
+  const upsert = vi.fn(async () => undefined);
+  const values = vi.fn(() => ({ returning, onConflictDoNothing: saveMessage, onConflictDoUpdate: upsert }));
   const db = {
     execute: vi.fn(async () => ({ rows: [] })),
     insert: () => ({ values }),
@@ -99,10 +100,42 @@ const start = async () => {
     abortSignal: new AbortController().signal
   });
   expect((await fixture.run!()).failedBotAccounts).toBe(0);
-  return { stop: stop.resolve, completion, returning, saveMessage, values, events: fixture.events[0]! };
+  return { stop: stop.resolve, completion, returning, upsert, saveMessage, values, events: fixture.events[0]! };
 };
 
 describe("IRC connection lifecycle", () => {
+  const shared = "@id=copy;source-room-id=other;user-id=42 :new!new@host PRIVMSG #channel :Hello";
+  const conflict = new Error("failed query", {
+    cause: Object.assign(new Error("unique"), { code: "23505", constraint: "twitch_users_storage_key_unique" })
+  });
+
+  it("retries a concurrent first sighting without replaying either message write", async () => {
+    const worker = await start();
+    worker.upsert.mockRejectedValueOnce(conflict).mockRejectedValueOnce({ code: "40P01" });
+    await worker.events.rawMessage(parseIrcLine(shared));
+    expect(worker.upsert).toHaveBeenCalledTimes(3);
+    expect(worker.returning).toHaveBeenCalledTimes(1);
+    expect(worker.saveMessage).toHaveBeenCalledTimes(1);
+    expect(worker.values).toHaveBeenCalledWith(expect.objectContaining({
+      twitchMessageId: "copy", rawIrcMessageId: "raw-message", chatterUserId: "42"
+    }));
+    worker.stop();
+    await worker.completion;
+  });
+
+  it.each([[conflict, 3], [{ code: "23505", constraint: "unrelated" }, 1]] as const)(
+    "propagates persistent or unrelated account errors after bounded attempts (%#)", async (error, attempts) => {
+      const worker = await start();
+      worker.upsert.mockRejectedValue(error);
+      await expect(worker.events.rawMessage(parseIrcLine(shared))).rejects.toBe(error);
+      expect(worker.upsert).toHaveBeenCalledTimes(attempts);
+      expect(worker.returning).toHaveBeenCalledTimes(1);
+      expect(worker.saveMessage).not.toHaveBeenCalled();
+      worker.stop();
+      await worker.completion;
+    }
+  );
+
   it.each([
     ["@id=ordinary :person PRIVMSG #channel :Hello",true],
     ["@id=relay;source-room-id=other :person PRIVMSG #channel :Hello",false],

@@ -13,6 +13,19 @@ describe.skipIf(!database)("IRC and community history across archive batches", (
   const { db, pool } = database;
   afterAll(async () => { await pool.end(); });
 
+  it("preserves concurrent shared copies and their original wire timestamps for a new chatter", async () => {
+    await pool.query(`truncate twitch_users,raw_irc_records cascade;
+      insert into twitch_users(twitch_user_id,login) values ('101','left'),('102','right')`);
+    const bot = (await pool.query("insert into bot_accounts(login) values('shared-bot') returning id")).rows[0].id;
+    await Promise.all(Array.from({ length: 32 }, (_, i) => persistRawIrcMessage(db, bot, "shared-bot",
+      parseIrcLine(`@id=copy-${i};user-id=${500 + Math.floor(i / 2)};source-room-id=101 :person!person@host PRIVMSG #${i % 2 ? "right" : "left"} :hello`), bot)));
+    expect((await pool.query(`select count(*)::int as messages,count(distinct m.chatter_user_id)::int as users,
+      count(distinct r.id)::int as wires,count(distinct m.broadcaster_user_id)::int as channels
+      from chat_history m join raw_irc_records r on r.id=m.raw_irc_message_id
+      where m.received_at=r.received_at and m.shared_chat_source_channel_id=encode_external_key('101')`)).rows)
+      .toEqual([{ messages: 32, users: 16, wires: 32, channels: 2 }]);
+  });
+
   it("counts mixed history once and applies moderator events to both storage paths", async () => {
     await pool.query(`truncate twitch_users,raw_irc_records cascade;
       insert into twitch_users(twitch_user_id,login) values ('channel','channel'), ('a','a'), ('b','b');
