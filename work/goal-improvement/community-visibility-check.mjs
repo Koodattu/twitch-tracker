@@ -42,3 +42,46 @@ export async function checkVisibilityJourney(page) {
   await page.getByRole("button", { name: "Fit map", exact: true }).click();
   return { initial, selected, fromSelection, searchAndReset: true, unconnectedAndReset: true };
 }
+
+// Exercise the rendered map with the same 98-channel fixture as the visibility checks.
+export async function checkMapPosition(page) {
+  const canvas = page.locator(".community-canvas");
+  const view = () => canvas.getAttribute("viewBox");
+  const search = page.getByRole("searchbox", { name: "Search channels" });
+  const details = page.getByRole("region", { name: "Selected channel" });
+  const button = name => page.getByRole("button", { name, exact: true });
+  await button("Fit map").click();
+  const home = await view();
+  await search.fill("Aurora00");
+  await search.press("Enter");
+  await details.waitFor({ state: "visible" });
+  await button("Zoom in").click();
+  await canvas.press("ArrowRight");
+  const moved = await view();
+  assert.notEqual(moved, home);
+  await button("Map options").click();
+  await page.keyboard.press("Escape");
+  assert.ok(await details.isVisible(), "Escape dismisses options before the underlying channel");
+  await button("Close channel details").click();
+  await details.waitFor({ state: "hidden" });
+  assert.equal(await view(), moved, "Closing a channel keeps both pan and zoom");
+
+  const label = page.locator('[data-label-channel="qa-0-0"]');
+  await label.click();
+  await details.waitFor({ state: "visible" });
+  assert.equal(await view(), moved, "Selecting a label keeps the camera still");
+  const blank = await canvas.evaluate(svg => {
+    const rect = svg.getBoundingClientRect();
+    for (let y = 12; y < rect.height; y += 12) {
+      for (let x = 12; x < rect.width; x += 12) {
+        if (document.elementFromPoint(rect.left + x, rect.top + y) === svg) return { x, y };
+      }
+    }
+  });
+  assert.ok(blank);
+  await canvas.click({ position: blank });
+  await details.waitFor({ state: "hidden" });
+  assert.equal(await view(), moved, "Clicking the background keeps both pan and zoom");
+  await button("Fit map").click();
+  assert.equal(await view(), home);
+}

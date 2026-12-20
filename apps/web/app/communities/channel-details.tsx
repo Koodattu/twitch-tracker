@@ -7,12 +7,13 @@ import { Avatar } from "../ui";
 import { channelName, communityColor, participants, type MapConnection, type MapNode } from "./map-data";
 import type { summarizeCommunityCategories } from "./map-categories";
 
-export function ChannelDetails({ node, connections, period, communitySize, categories, onSelect, onClose }: {
+export function ChannelDetails({ node, connections, period, communitySize, categories, sort, onSort, onSelect, onClose }: {
   node: MapNode; connections: MapConnection[]; period: string; communitySize: number;
   categories: ReturnType<typeof summarizeCommunityCategories>;
+  sort: string; onSort: (sort: string) => void;
   onSelect: (node: MapNode) => void; onClose: () => void;
 }) {
-  const [sort, setSort] = useState("shared");
+  const [expanded, setExpanded] = useState(false);
   const [limit, setLimit] = useState(10);
   const [share, setShare] = useState<{ url: string; copied: boolean } | null>(null);
   const ordered = useMemo(() => [...connections].sort((a, b) => (sort === "name" ? channelName(a.node).localeCompare(channelName(b.node))
@@ -23,10 +24,14 @@ export function ChannelDetails({ node, connections, period, communitySize, categ
     try { await navigator.clipboard.writeText(url); setShare({ url, copied: true }); }
     catch { setShare({ url, copied: false }); }
   };
-  return <section className="community-details community-glass" aria-label="Selected channel">
+  return <section className="community-details community-glass" data-expanded={expanded} aria-label="Selected channel">
     <div className="community-detail-header">
       <Avatar name={channelName(node)} src={node.profileImageUrl} size="small" />
       <div><h2>{channelName(node)}</h2>{node.login != null && <Link href={`/channels/${encodeURIComponent(node.login)}`}>Channel analytics</Link>}</div>
+      <button className="community-icon-button community-resize" aria-expanded={expanded}
+        aria-label={expanded ? "Collapse channel details" : "Expand channel details"} onClick={() => setExpanded(!expanded)}>
+        <span aria-hidden="true" />
+      </button>
       <button className="community-icon-button" aria-label="Close channel details" onClick={onClose}>×</button>
     </div>
     <p className="community-detail-period">{period}</p>
@@ -43,7 +48,7 @@ export function ChannelDetails({ node, connections, period, communitySize, categ
     <section className="community-connections" aria-labelledby="community-connections-title">
       <h3 id="community-connections-title">Connected channels</h3>
       {connections.length === 0 ? <p>No other channel meets the shared-people threshold for a connection. This does not mean the channel has no community.</p> : <>
-        <div className="community-connection-sort"><label htmlFor="community-connection-sort">Sort by</label><select id="community-connection-sort" value={sort} onChange={event => { setSort(event.target.value); setLimit(10); }}>
+        <div className="community-connection-sort"><label htmlFor="community-connection-sort">Sort by</label><select id="community-connection-sort" value={sort} onChange={event => { onSort(event.target.value); setLimit(10); }}>
           <option value="shared">Shared people</option><option value="similarity">Connection strength</option><option value="name">Channel name</option>
         </select></div>
         <div className="community-list-heading"><span>Channel</span><span>Shared people</span></div>

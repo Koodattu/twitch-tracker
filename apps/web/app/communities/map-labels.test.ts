@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { placeMapLabels, type LabelCandidate } from "./map-labels";
+import type { MapView } from "./map-camera";
+import { layoutMapLabels, visibleMapLabels, type LabelCandidate } from "./map-labels";
+
+function placeMapLabels(nodes: LabelCandidate[], view: MapView, width: number, height: number) {
+  const layout = layoutMapLabels(nodes, view.size / Math.min(width, height));
+  return visibleMapLabels(layout, view, width, height);
+}
 
 const node = (id: string, x: number, y: number, audience = 10, priority = 1): LabelCandidate => ({ id, x, y, audience, priority, radius: 8, width: 80 });
 describe("Community map label placement", () => {

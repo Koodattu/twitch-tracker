@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fitCommunityView, mapPoint, transformCamera } from "./map-camera";
+import { channelView, fitCommunityView, locateChannel, mapPoint, transformCamera } from "./map-camera";
 
 const view = { x: 0, y: 0, size: 1000 };
 const bounds = { left: 20, top: 80, width: 1400, height: 800 };
@@ -14,6 +14,28 @@ describe("Community map gestures", () => {
     expect(transformCamera(fit, bounds, { x: 500, y: 500 }, { x: 500, y: 500 }, 2, fit.size * 2).size).toBe(fit.size * 2);
     expect(fitCommunityView([])).toEqual({ x: -70, y: -70, size: 1140 });
   });
+  it("does not reposition a panned map when selecting a dot or a visible connection", () => {
+    const panned = { x: 190, y: -117, size: 430 };
+    expect(channelView(panned, { x: 690, y: 240 }, bounds, "map")).toEqual(panned);
+    expect(channelView(panned, { x: 405, y: 98 }, bounds, "connection")).toEqual(panned);
+  });
+
+  it("reaches an off-screen connection without changing scale and preserves close search zoom", () => {
+    const node = { x: 1450, y: -500 };
+    expect(channelView(view, node, bounds, "connection")).toEqual({ x: 950, y: -1000, size: 1000 });
+    expect(channelView(view, node, bounds, "search").size).toBe(650);
+    expect(channelView({ ...view, size: 230 }, node, bounds, "search").size).toBe(230);
+  });
+
+  it("locates search results in the exposed map above a phone sheet", () => {
+    const phone = { width: 390, height: 700, left: 0, top: 0 };
+    const node = { x: 500, y: 430 };
+    const located = locateChannel(node, 650, phone);
+    const center = mapPoint(located, phone, { x: 195, y: 266 });
+    expect(center.x).toBeCloseTo(node.x);
+    expect(center.y).toBeCloseTo(node.y);
+  });
+
   it("zooms around the cursor in a letterboxed viewport", () => {
     const cursor = { x: 540, y: 310 };
     const next = transformCamera(view, bounds, cursor, cursor, 0.5);

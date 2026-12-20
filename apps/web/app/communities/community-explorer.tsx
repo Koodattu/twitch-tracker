@@ -1,12 +1,12 @@
 "use client";
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { memo, startTransition, useCallback, useEffect, useMemo, useOptimistic, useRef, useState, type CSSProperties } from "react";
 import { useSearchParams } from "next/navigation";
 import { communityNodeRadius, type CommunityMap, type CommunityChatterActivity } from "@twitch-tracker/shared";
 import { formatCount, formatDateTime } from "../format";
 import { EmptyState } from "../ui";
-import { fitCommunityView, transformCamera, type MapView } from "./map-camera";
-import { placeMapLabels } from "./map-labels";
+import { channelView, fitCommunityView, locateChannel, transformCamera, type MapView } from "./map-camera";
+import { layoutMapLabels, visibleMapLabels } from "./map-labels";
 import { summarizeCommunityCategories } from "./map-categories";
 import { channelName as name, communityColor as color, participants, connectionCounts, type MapNode } from "./map-data";
 import { communityArea } from "./map-areas";
@@ -16,18 +16,11 @@ import { ChatterLookup } from "./chatter-lookup";
 const nodeRadius = (node: MapNode) => communityNodeRadius(participants(node));
 type CategoryArea = { id: string; title: string; x: number; y: number; radius: number };
 
-function setSelected(id: string | null) {
-  const url = new URL(window.location.href);
-  url.searchParams.delete("channel");
-  if (id != null) url.searchParams.set("channel", id);
-  if (url.href !== window.location.href) window.history.pushState(null, "", url);
-}
+type Panel = "search" | "options" | "lookup" | "help";
 
-function locateChannel(node: MapNode, size: number, bounds: { width: number; height: number }): MapView {
-  const view = { size, x: node.x - size / 2, y: node.y - size / 2 };
-  if (bounds.width > 760) return view;
-  const center = { x: bounds.width / 2, y: bounds.height / 2 };
-  return transformCamera(view, { ...bounds, left: 0, top: 0 }, center, { ...center, y: bounds.height * 0.38 });
+function channelAt(target: EventTarget | null) {
+  const element = target instanceof Element ? target.closest("[data-channel], [data-label-channel]") : null;
+  return element?.getAttribute("data-channel") ?? element?.getAttribute("data-label-channel") ?? null;
 }
 
 // Connections do not use screen-sized CSS properties and need no work on hover or zoom.
@@ -45,21 +38,19 @@ const MapConnections = memo(function MapConnections({ map, selected, dimmed }: {
   })}</g>;
 });
 
-const MapArtwork = memo(function MapArtwork({ map, selected, hovered, dimmed, highlighted, onHover, onSelect }: {
-  map: CommunityMap; selected: string | null; hovered: string | null; dimmed: Set<string>; highlighted: Set<string> | null;
-  onHover: (id: string | null) => void; onSelect: (node: MapNode) => void;
+const MapArtwork = memo(function MapArtwork({ map, selected, dimmed, highlighted }: {
+  map: CommunityMap; selected: string | null; dimmed: Set<string>; highlighted: Set<string> | null;
 }) {
   return <>
     {map.graph.nodes.map((node) => {
-      const emphasized = node.id === selected || node.id === hovered;
+      const emphasized = node.id === selected;
       const chatterMatch = highlighted?.has(node.id) === true;
       const radius = nodeRadius(node);
       // Fade the shapes without creating a separate opacity group for every channel.
       const opacity = dimmed.has(node.id) ? 0.16 : 1;
       return <g key={node.id} data-channel={node.id} data-chatter-match={chatterMatch || undefined} className="community-node" style={{ "--community-node-radius": `${radius}px` } as CSSProperties} role="button" tabIndex={node.id === selected ? 0 : -1}
-        aria-label={`${name(node)}, ${formatCount(participants(node))} people observed in chat`} aria-pressed={node.id === selected}
-        onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onSelect(node); } }}
-        onFocus={() => onHover(node.id)} onBlur={() => onHover(null)}>
+        aria-label={`${name(node)}, ${formatCount(participants(node))} people observed in chat`} aria-pressed={node.id === selected}>
+        <title>{name(node)}</title>
         <circle className="community-node-hit" cx={node.x} cy={node.y} r={radius + 7} fill="transparent" />
         {(emphasized || chatterMatch) && <circle className="community-node-halo" cx={node.x} cy={node.y} r={radius + 5} fill="none" stroke={chatterMatch ? "#fff" : color(node.community)} strokeOpacity={(chatterMatch ? 1 : 0.6) * opacity} />}
         <circle className="community-node-dot" cx={node.x} cy={node.y} r={radius} fill={color(node.community)} fillOpacity={opacity} stroke={emphasized ? "#fff" : "none"} strokeOpacity={opacity} strokeWidth={1.5} />
@@ -68,8 +59,8 @@ const MapArtwork = memo(function MapArtwork({ map, selected, hovered, dimmed, hi
   </>;
 });
 
-const MapLabels = memo(function MapLabels({ map, matches, selected, view, width, height, highlighted, areas }: {
-  map: CommunityMap; matches: MapNode[]; selected: string | null;
+const MapLabels = memo(function MapLabels({ map, nodes, matches, selected, view, width, height, highlighted, areas }: {
+  map: CommunityMap; nodes: MapNode[]; matches: MapNode[]; selected: string | null;
   view: MapView; width: number; height: number; highlighted: Set<string> | null; areas: CategoryArea[];
 }) {
   const [textWidths, setTextWidths] = useState(new Map<string, number>());
@@ -83,19 +74,24 @@ const MapLabels = memo(function MapLabels({ map, matches, selected, view, width,
     for (const area of areas) widths.set(`area:${area.id}`, context.measureText(area.title).width);
     setTextWidths(widths);
   }, [map, areas]);
-  const neighbors = new Set(map.graph.edges.filter((edge) => edge.source === selected || edge.target === selected)
-    .flatMap((edge) => [edge.source, edge.target]));
-  const visible = new Set(map.graph.nodes.map(node => node.id));
-  const candidates = matches.filter(node => visible.has(node.id));
-  const byId = new Map(candidates.map((node) => [node.id, node]));
-  const areaById = new Map(areas.map(area => [`area:${area.id}`, area]));
-  const placed = placeMapLabels([...candidates.map((node) => ({ id: node.id, x: node.x, y: node.y,
-    radius: nodeRadius(node), width: textWidths.get(node.id) ?? name(node).length * 7.2,
-    audience: participants(node), priority: node.id === selected ? 3 : neighbors.has(node.id) || highlighted?.has(node.id) ? 2 : 1 })),
-    ...areas.map(area => ({ id: `area:${area.id}`, x: area.x, y: area.y - area.radius, radius: 0,
-      width: textWidths.get(`area:${area.id}`) ?? area.title.length * 8, audience: 0, priority: 4 }))], view, width, height);
+  // Panning changes only the clipping rectangle. Keep collision priorities and
+  // measured widths stable until scale, visibility or selection actually changes.
   const unit = view.size / Math.max(1, Math.min(width, height));
-  return <g ref={layer} aria-hidden="true" style={{ "--community-unit": `${unit}px`, "--community-label-size": `${unit * 12}px` } as CSSProperties}>{placed.map(({ id, x, y }) => {
+  const { placed, byId, areaById } = useMemo(() => {
+    const neighbors = new Set(map.graph.edges.filter(edge => edge.source === selected || edge.target === selected)
+      .flatMap(edge => [edge.source, edge.target]));
+    const matching = new Set(matches.map(node => node.id));
+    const candidates = nodes.filter(node => matching.has(node.id) || node.id === selected);
+    const placed = layoutMapLabels([...candidates.map(node => ({ id: node.id, x: node.x, y: node.y,
+      radius: nodeRadius(node), width: textWidths.get(node.id) ?? name(node).length * 7.2,
+      audience: participants(node), priority: node.id === selected ? 5 : neighbors.has(node.id) || highlighted?.has(node.id) ? 2 : 1 })),
+      ...areas.map(area => ({ id: `area:${area.id}`, x: area.x, y: area.y - area.radius, radius: 0,
+        width: textWidths.get(`area:${area.id}`) ?? area.title.length * 8, audience: 0, priority: 4 }))], unit);
+    return { placed, byId: new Map(candidates.map(node => [node.id, node])),
+      areaById: new Map(areas.map(area => [`area:${area.id}`, area])) };
+  }, [map, nodes, matches, selected, highlighted, areas, textWidths, unit]);
+  const labels = visibleMapLabels(placed, view, width, height);
+  return <g ref={layer} aria-hidden="true" style={{ "--community-unit": `${unit}px`, "--community-label-size": `${unit * 12}px` } as CSSProperties}>{labels.map(({ id, x, y }) => {
     const area = areaById.get(id);
     return area != null ? <text key={id} x={x} y={y} textAnchor="middle" className="community-area-label">{area.title}</text>
       : <text key={id} data-label-channel={id} x={x} y={y} textAnchor="middle" className="community-node-label"
@@ -105,7 +101,7 @@ const MapLabels = memo(function MapLabels({ map, matches, selected, view, width,
 
 export function CommunityExplorer({ map, canLookupChatter = false }: { map: CommunityMap; canLookupChatter?: boolean }) {
   const params = useSearchParams();
-  const requested = params.getAll("channel");
+  const [requested, showSelection] = useOptimistic(params.getAll("channel"));
   const byId = useMemo(() => new Map(map.graph.nodes.map((node) => [node.id, node])), [map]);
   const selected = requested.length === 1 && byId.has(requested[0]!) ? requested[0]! : null;
   const selectedNode = selected == null ? null : byId.get(selected)!;
@@ -115,16 +111,17 @@ export function CommunityExplorer({ map, canLookupChatter = false }: { map: Comm
   const [hideSparse, setHideSparse] = useState(hasDenseChannels);
   const [showConnections, setShowConnections] = useState(true);
   const [showAreas, setShowAreas] = useState(false);
-  const [optionsOpen, setOptionsOpen] = useState(false);
-  const [lookupOpen, setLookupOpen] = useState(false);
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const searchOpen = panel === "search", optionsOpen = panel === "options";
+  const lookupOpen = panel === "lookup", helpOpen = panel === "help";
+  const [connectionSort, setConnectionSort] = useState("shared");
   const [chatter, setChatter] = useState<CommunityChatterActivity | null>(null);
   const highlighted = useMemo(() => chatter == null || chatter.channels.length === 0 ? null : new Set(chatter.channels.map(channel => channel.channelId)), [chatter]);
   const [query, setQuery] = useState("");
   const [group, setGroup] = useState("all");
-  const [hovered, setHovered] = useState<string | null>(null);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [helpOpen, setHelpOpen] = useState(false);
   const [page, setPage] = useState(0);
+  const results = useRef<HTMLDivElement>(null);
+  useEffect(() => { results.current?.scrollTo(0, 0); }, [page, group, query]);
   const hasConnectedChannels = map.graph.nodes.some((node) => node.community != null);
   const [hideUnconnected, setHideUnconnected] = useState(hasConnectedChannels);
   const sparseCount = [...degrees.values()].filter(degree => degree > 0 && degree < 3).length;
@@ -133,36 +130,39 @@ export function CommunityExplorer({ map, canLookupChatter = false }: { map: Comm
   const directory = useMemo(() => map.graph.nodes
     .map(node => ({ node, text: `${name(node)} ${node.login ?? ""}`.toLowerCase() }))
     .sort((a, b) => participants(b.node) - participants(a.node) || name(a.node).localeCompare(name(b.node))), [map]);
-  const term = query.trim().toLowerCase();
+  const term = searchOpen ? query.trim().toLowerCase() : "";
   const matches = useMemo(() => directory.filter(({ node, text }) =>
     (group === "all" || (node.community ?? "ungrouped") === group) && text.includes(term))
     .map(({ node }) => node), [directory, group, term]);
   const visibleMap = useMemo(() => {
     const revealed = new Set([selected, ...highlighted ?? [], ...connections.map(connection => connection.node.id)]);
-    if (group !== "all" || query.trim() !== "") for (const node of matches) revealed.add(node.id);
+    if (group !== "all" || term !== "") for (const node of matches) revealed.add(node.id);
     const nodes = map.graph.nodes.filter(node => revealed.has(node.id)
       || ((!hideUnconnected || (degrees.get(node.id) ?? 0) > 0) && (!hideSparse || (degrees.get(node.id) ?? 0) === 0 || (degrees.get(node.id) ?? 0) >= 3)));
     const visible = new Set(nodes.map(node => node.id));
     return { ...map, graph: { nodes, edges: map.graph.edges.filter(edge => visible.has(edge.source) && visible.has(edge.target)) } };
-  }, [map, selected, highlighted, connections, group, query, matches, hideUnconnected, hideSparse, degrees]);
+  }, [map, selected, highlighted, connections, group, term, matches, hideUnconnected, hideSparse, degrees]);
   const dimmed = useMemo(() => {
     const matching = new Set(matches.map(node => node.id));
     const neighbors = new Set(connections.map(connection => connection.node.id));
-    return new Set(visibleMap.graph.nodes.filter(node => !matching.has(node.id) || (highlighted != null
-      ? !highlighted.has(node.id) && node.id !== selected
-      : selected != null && node.id !== selected && !neighbors.has(node.id))).map(node => node.id));
+    return new Set(visibleMap.graph.nodes.filter(node => node.id !== selected && (!matching.has(node.id) || (highlighted != null
+      ? !highlighted.has(node.id)
+      : selected != null && !neighbors.has(node.id)))).map(node => node.id));
   }, [visibleMap, matches, connections, highlighted, selected]);
   const connectedView = useMemo(() => fitCommunityView(map.graph.nodes.filter((node) => node.community != null)), [map]);
   const allView = useMemo(() => fitCommunityView(map.graph.nodes), [map]);
   const homeView = hideUnconnected ? connectedView : allView;
   const [mapSize, setMapSize] = useState({ width: 1000, height: 1000 });
-  const initialView = useMemo(() => selectedNode == null ? homeView : locateChannel(selectedNode, 650, mapSize), [selectedNode, homeView, mapSize]);
-  // Keep gestures local to their selected channel; history restores a useful neighborhood.
-  const [camera, setCamera] = useState<{ selected: string | null; view: MapView } | null>(null);
-  const view = camera?.selected === selected ? camera.view : initialView;
-  const setView = useCallback((next: MapView | ((current: MapView) => MapView)) => {
-    setCamera((current) => ({ selected, view: typeof next === "function" ? next(current?.selected === selected ? current.view : initialView) : next }));
-  }, [selected, initialView]);
+  // A shared URL sets the starting position once. Selection is independent of
+  // the camera so closing a panel can never implicitly fit the entire map.
+  const [linkedNode] = useState(selectedNode);
+  const [camera, setView] = useState<MapView | null>(null);
+  const [opposite, setOpposite] = useState(false);
+  const initialView = useMemo(() => linkedNode == null ? homeView : locateChannel(linkedNode, 650, mapSize), [linkedNode, homeView, mapSize]);
+  const view = camera ?? initialView;
+  const move = useCallback((update: (current: MapView) => MapView) => {
+    setView(current => update(current ?? initialView));
+  }, [initialView]);
   const mapSide = Math.max(1, Math.min(mapSize.width, mapSize.height));
   const unconnectedCount = map.graph.nodes.filter((node) => node.community == null).length;
   const svg = useRef<SVGSVGElement>(null);
@@ -184,21 +184,76 @@ export function CommunityExplorer({ map, canLookupChatter = false }: { map: Comm
     const area = communityArea(community.nodes, map.graph.edges);
     return area == null ? [] : [{ ...area, id: community.id, title: summarizeCommunityCategories(area.nodes)?.title ?? "Category unknown" }];
   }) : [], [showAreas, communities, map.graph.edges, group]);
-  const select = useCallback((node: MapNode, locate = false) => {
-    setCamera((current) => {
-      const currentView = current?.selected === selected ? current.view : initialView;
-      return { selected: node.id, view: locate ? locateChannel(node, Math.min(currentView.size, 650), mapSize) : currentView };
-    });
-    setSelected(node.id); setSearchOpen(false); setHelpOpen(false); setOptionsOpen(false); setLookupOpen(false); setQuery(""); setGroup("all"); setPage(0);
+  const navigate = useCallback((id: string | null, next: MapView, flip = false) => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("channel");
+    if (id != null) url.searchParams.set("channel", id);
+    if (url.href !== window.location.href) {
+      // Store positions in browser history only. Shared links still contain just the channel.
+      window.history.replaceState({ ...window.history.state, communityView: view, opposite }, "");
+      // Show the panel in the same frame as the map, while Next updates the URL.
+      startTransition(() => {
+        showSelection(url.searchParams.getAll("channel"));
+        window.history.pushState({ communityView: next, opposite: flip }, "", url);
+      });
+    }
+    setView(next);
+    setOpposite(flip);
+    setPanel(null);
     svg.current?.focus({ preventScroll: true });
-  }, [selected, initialView, mapSize]);
-  const zoom = (factor: number) => setView((current) => {
+  }, [opposite, showSelection, view]);
+  useEffect(() => {
+    const restore = (event: PopStateEvent) => {
+      if (event.state?.communityView == null) return;
+      setView(event.state.communityView);
+      setOpposite(event.state.opposite === true);
+      setPanel(null);
+    };
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, []);
+  useEffect(() => {
+    if (camera == null) return;
+    const href = window.location.href;
+    const timer = window.setTimeout(() => {
+      if (window.location.href !== href) return;
+      window.history.replaceState({ ...window.history.state, communityView: camera, opposite }, "");
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [camera, opposite]);
+  const dismiss = useCallback(() => {
+    if (panel != null) {
+      setPanel(null);
+      svg.current?.focus({ preventScroll: true });
+    } else if (requested.length > 0) navigate(null, view);
+  }, [panel, requested.length, navigate, view]);
+  useEffect(() => {
+    if (panel == null && requested.length === 0) return;
+    // Shared links open with focus on the document, outside the explorer.
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      dismiss();
+    };
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [dismiss, panel, requested.length]);
+  const select = (node: MapNode, source: "map" | "search" | "connection" = "map", flip = false) => {
+    if (source === "map" && selected === node.id) { navigate(null, view); return; }
+    navigate(node.id, channelView(view, node, mapSize, source), flip);
+    if (source !== "connection") { setQuery(""); setPage(0); }
+  };
+  const zoom = (factor: number) => move((current) => {
     const bounds = svg.current?.getBoundingClientRect();
     if (bounds == null) return current;
     const center = { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 };
     return transformCamera(current, bounds, center, center, factor, homeView.size * 2);
   });
-  const reset = () => { setCamera(null); setSelected(null); setHovered(null); setQuery(""); setGroup("all"); setHideUnconnected(hasConnectedChannels); setHideSparse(hasDenseChannels); setChatter(null); setSearchOpen(false); setOptionsOpen(false); setLookupOpen(false); setPage(0); };
+  const reset = () => {
+    navigate(null, hasConnectedChannels ? connectedView : allView);
+    setQuery(""); setGroup("all"); setPage(0);
+    setHideUnconnected(hasConnectedChannels); setHideSparse(hasDenseChannels); setChatter(null);
+  };
   useEffect(() => {
     const element = svg.current;
     if (element == null) return;
@@ -207,11 +262,11 @@ export function CommunityExplorer({ map, canLookupChatter = false }: { map: Comm
       const bounds = element.getBoundingClientRect();
       const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? bounds.height : 1);
       const cursor = { x: event.clientX, y: event.clientY };
-      setView((current) => transformCamera(current, bounds, cursor, cursor, Math.exp(Math.max(-120, Math.min(120, delta)) * 0.0025), homeView.size * 2));
+      move((current) => transformCamera(current, bounds, cursor, cursor, Math.exp(Math.max(-120, Math.min(120, delta)) * 0.0025), homeView.size * 2));
     };
     element.addEventListener("wheel", wheel, { passive: false });
     return () => element.removeEventListener("wheel", wheel);
-  }, [homeView.size, setView]);
+  }, [homeView.size, move]);
   useEffect(() => {
     const element = svg.current;
     if (element == null) return;
@@ -224,17 +279,22 @@ export function CommunityExplorer({ map, canLookupChatter = false }: { map: Comm
   const reportingEnd = new Date(new Date(map.windowEnd).getTime() - 1).toISOString().slice(0, 10);
   const reportingDays = Math.round((Date.parse(map.windowEnd) - Date.parse(map.windowStart)) / 86_400_000);
 
-  return <div className="community-explorer" data-search-open={searchOpen || optionsOpen || lookupOpen} onKeyDown={(event) => {
-    if (event.key === "Escape") { setSelected(null); setSearchOpen(false); setHelpOpen(false); setOptionsOpen(false); setLookupOpen(false); svg.current?.focus({ preventScroll: true }); }
-  }}>
+  return <div className="community-explorer" data-search-open={panel != null} data-opposite={opposite}>
     <svg className="community-canvas" ref={svg} viewBox={`${view.x} ${view.y} ${view.size} ${view.size}`} tabIndex={0}
       aria-label={selectedNode == null ? "Finnish channel community map" : `Community map, ${name(selectedNode)} selected`}
       aria-describedby="community-gesture-help"
       onKeyDown={(event) => {
-        if (event.target !== event.currentTarget) return;
+        if (event.target !== event.currentTarget) {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            const id = channelAt(event.target);
+            if (id != null) select(byId.get(id)!);
+          }
+          return;
+        }
         const steps: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
         const step = steps[event.key];
-        if (step != null) { event.preventDefault(); setView((current) => ({ ...current, x: current.x + step[0] * current.size * 0.1, y: current.y + step[1] * current.size * 0.1 })); }
+        if (step != null) { event.preventDefault(); move((current) => ({ ...current, x: current.x + step[0] * current.size * 0.1, y: current.y + step[1] * current.size * 0.1 })); }
         else if (["+", "=", "-", "Home", "/"].includes(event.key)) {
           event.preventDefault();
           if (event.key === "Home") reset();
@@ -248,45 +308,52 @@ export function CommunityExplorer({ map, canLookupChatter = false }: { map: Comm
         svg.current?.focus({ preventScroll: true });
         pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
         if (pointers.current.size === 1) drag.current = { x: event.clientX, y: event.clientY, moved: false,
-          id: (event.target as Element).closest("[data-channel]")?.getAttribute("data-channel") ?? null };
+          // Touch browsers can retarget an empty tap to a nearby label.
+          id: channelAt(document.elementFromPoint(event.clientX, event.clientY)) };
         else if (drag.current != null) drag.current.moved = true;
         event.currentTarget.setPointerCapture(event.pointerId);
       }}
       onPointerMove={(event) => {
-        if (!pointers.current.has(event.pointerId)) {
-          if (event.pointerType !== "touch") setHovered((event.target as Element).closest("[data-channel]")?.getAttribute("data-channel") ?? null);
-          return;
-        }
+        if (!pointers.current.has(event.pointerId)) return;
         const before = [...pointers.current.values()];
         pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
         const after = [...pointers.current.values()];
         const gesture = drag.current;
         if (gesture == null) return;
-        if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 4) gesture.moved = true;
-        if (!gesture.moved) return;
+        if (!gesture.moved) {
+          if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) <= 6) return;
+          gesture.moved = true;
+          before[0] = gesture;
+        }
         const center = (points: Array<{ x: number; y: number }>) => ({ x: points.reduce((sum, point) => sum + point.x, 0) / points.length, y: points.reduce((sum, point) => sum + point.y, 0) / points.length });
         const distance = (points: Array<{ x: number; y: number }>) => points.length < 2 ? 1 : Math.max(1, Math.hypot(points[0]!.x - points[1]!.x, points[0]!.y - points[1]!.y));
         const bounds = event.currentTarget.getBoundingClientRect();
-        setView((current) => transformCamera(current, bounds, center(before), center(after), distance(before) / distance(after), homeView.size * 2));
+        move((current) => transformCamera(current, bounds, center(before), center(after), distance(before) / distance(after), homeView.size * 2));
       }}
       onPointerUp={(event) => {
         pointers.current.delete(event.pointerId);
         if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
         if (pointers.current.size > 0) return;
         const gesture = drag.current; drag.current = null;
-        if (gesture != null && !gesture.moved) {
-          if (gesture.id != null) select(byId.get(gesture.id)!);
-          else { setSelected(null); setSearchOpen(false); setHelpOpen(false); }
-        }
-      }} onPointerLeave={() => setHovered(null)} onPointerCancel={() => { pointers.current.clear(); drag.current = null; }}>
+        if (gesture == null || gesture.moved || Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 6) return;
+        const node = gesture.id == null ? null : byId.get(gesture.id);
+        if (node == null) { dismiss(); return; }
+        const rect = event.currentTarget.getBoundingClientRect();
+        const flip = rect.height <= 480 && rect.width > rect.height
+          ? gesture.x - rect.left > rect.width / 2
+          : rect.width <= 760 ? gesture.y - rect.top > rect.height / 2 : gesture.x - rect.left > rect.width - 400;
+        select(node, "map", flip);
+      }} onLostPointerCapture={event => {
+        if (pointers.current.delete(event.pointerId)) drag.current = null;
+      }} onPointerCancel={() => { pointers.current.clear(); drag.current = null; }}>
       {showAreas && <g className="community-areas" aria-hidden="true">{areas.map(area =>
         <circle key={area.id} cx={area.x} cy={area.y} r={area.radius} fill={color(area.id)} fillOpacity={0.045} stroke={color(area.id)} strokeOpacity={0.4} vectorEffect="non-scaling-stroke" />
       )}</g>}
       {showConnections && <MapConnections map={visibleMap} selected={selected} dimmed={dimmed} />}
       <g style={{ "--community-unit": `${view.size / mapSide}px` } as CSSProperties}>
-        <MapArtwork map={visibleMap} selected={selected} hovered={hovered} dimmed={dimmed} highlighted={highlighted} onHover={setHovered} onSelect={select} />
+        <MapArtwork map={visibleMap} selected={selected} dimmed={dimmed} highlighted={highlighted} />
       </g>
-      <MapLabels map={visibleMap} matches={matches} selected={selected} view={view} highlighted={highlighted} areas={areas}
+      <MapLabels map={map} nodes={visibleMap.graph.nodes} matches={matches} selected={selected} view={view} highlighted={highlighted} areas={areas}
         width={mapSize.width} height={mapSize.height} />
     </svg>
 
@@ -298,14 +365,25 @@ export function CommunityExplorer({ map, canLookupChatter = false }: { map: Comm
       <section className="community-search community-glass" aria-label="Find a channel">
         <div className="community-search-bar"><span aria-hidden="true">⌕</span>
           <input ref={search} id="community-search" type="search" placeholder="Find a channel…" aria-label="Search channels" value={query}
-            onFocus={() => { setSearchOpen(true); setHelpOpen(false); setOptionsOpen(false); setLookupOpen(false); setSelected(null); }}
-            onChange={(event) => { setQuery(event.target.value); setPage(0); setSelected(null); setSearchOpen(true); }} />
+            aria-controls={searchOpen ? "community-search-results" : undefined}
+            onFocus={() => setPanel("search")} onClick={() => setPanel("search")}
+            onChange={(event) => { setQuery(event.target.value); setPage(0); setPanel("search"); }}
+            onKeyDown={event => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Enter" && matches[page * 8] != null) {
+                event.preventDefault();
+                select(matches[page * 8]!, "search");
+              } else if (event.key === "ArrowDown" && matches.length > 0) {
+                event.preventDefault();
+                results.current?.querySelector<HTMLButtonElement>("li button")?.focus();
+              }
+            }} />
           <button className="community-icon-button" aria-label={searchOpen ? "Collapse channel search" : "Browse channels"} aria-expanded={searchOpen} aria-controls="community-search-results"
-            onClick={() => { setSearchOpen(!searchOpen); setHelpOpen(false); setOptionsOpen(false); setLookupOpen(false); }}>{searchOpen ? "−" : "+"}</button>
+            onClick={() => { setPanel(searchOpen ? null : "search"); }}>{searchOpen ? "−" : "+"}</button>
         </div>
-        <div className="community-search-tools"><button className="community-text-button" aria-expanded={optionsOpen} aria-controls="community-options" onClick={() => { setOptionsOpen(!optionsOpen); setSearchOpen(false); setHelpOpen(false); setLookupOpen(false); }}>Map options</button>
+        <div className="community-search-tools"><button className="community-text-button" aria-expanded={optionsOpen} aria-controls="community-options" onClick={() => { setPanel(optionsOpen ? null : "options"); }}>Map options</button>
           {canLookupChatter && <button className="community-text-button" aria-expanded={lookupOpen} aria-controls="community-chatter-lookup" onClick={() => {
-            setLookupOpen(!lookupOpen); setSearchOpen(false); setOptionsOpen(false); setHelpOpen(false);
+            setPanel(lookupOpen ? null : "lookup");
             if (!lookupOpen) { setQuery(""); setGroup("all"); setPage(0); }
           }}>Find a chatter</button>}</div>
         {optionsOpen && <section id="community-options" className="community-options" aria-label="Map options">
@@ -315,26 +393,37 @@ export function CommunityExplorer({ map, canLookupChatter = false }: { map: Comm
           {sparseCount > 0 && <label><input type="checkbox" checked={hideSparse} onChange={event => setHideSparse(event.target.checked)} />Hide sparse channels ({formatCount(sparseCount)})</label>}
           {sparseCount > 0 && <p>Sparse means one or two connections on this map. These channels still belong to communities. Searches, chosen communities and connections to the selected channel stay visible.</p>}
         {unconnectedCount > 0 && <label><input type="checkbox" checked={hideUnconnected}
-          onChange={(event) => { setHideUnconnected(event.target.checked); setView(event.target.checked ? connectedView : allView); if (event.target.checked && selectedNode?.community == null) setSelected(null); }} />
+          onChange={(event) => {
+            setView(view);
+            setHideUnconnected(event.target.checked);
+            if (event.target.checked && selectedNode?.community === null) {
+              navigate(null, view);
+              setPanel("options");
+            }
+          }} />
           Hide unconnected channels ({formatCount(unconnectedCount)})</label>}
         </section>}
         {lookupOpen && canLookupChatter && <ChatterLookup map={map} result={chatter} onResult={result => {
           setChatter(result);
           const nodes = result == null ? [] : result.channels.flatMap(channel => byId.get(channel.channelId) ?? []);
-          if (nodes.length > 0) { setSelected(null); setCamera({ selected: null, view: fitCommunityView(nodes) }); }
-        }} onSelect={node => select(node, true)} />}
+          if (nodes.length > 0) { navigate(null, fitCommunityView(nodes)); setPanel("lookup"); }
+        }} onSelect={node => select(node, "search")} />}
         {chatter != null && !lookupOpen && <div className="community-highlight-status"><span>{chatter.displayName ?? chatter.login}: {chatter.channels.length} highlighted</span><button className="community-text-button" onClick={() => setChatter(null)}>Clear</button></div>}
-        {searchOpen && <div id="community-search-results" className="community-search-results">
+        {!searchOpen && group !== "all" && <div className="community-highlight-status">
+          <span>{labels.get(group) ?? "No connections"}</span>
+          <button className="community-text-button" onClick={() => { setGroup("all"); setPage(0); }}>All communities</button>
+        </div>}
+        {searchOpen && <div ref={results} id="community-search-results" className="community-search-results">
           <label htmlFor="community-filter">Community</label>
           <select id="community-filter" className="community-input" value={group} onChange={(event) => {
-            const next = event.target.value; setGroup(next); setPage(0); setSelected(null);
+            const next = event.target.value; setGroup(next); setPage(0);
             const nodes = map.graph.nodes.filter((node) => (node.community ?? "ungrouped") === next);
-            if (next === "all") setCamera({ selected: null, view: homeView });
-            else if (nodes.length > 0) {
+            if (nodes.length > 0) {
               const xs = nodes.map((node) => node.x), ys = nodes.map((node) => node.y);
               const left = Math.min(...xs), right = Math.max(...xs), top = Math.min(...ys), bottom = Math.max(...ys);
               const size = Math.max(300, Math.max(right - left, bottom - top) * 1.4);
-              setCamera({ selected: null, view: { x: (left + right - size) / 2, y: (top + bottom - size) / 2, size } });
+              navigate(null, { x: (left + right - size) / 2, y: (top + bottom - size) / 2, size });
+              setPanel("search");
             }
           }}><option value="all">All communities</option>
             {communities.map((item) => <option key={item.id} value={item.id}>{labels.get(item.id)} ({item.nodes.length}){categorySummaries.get(item.id) == null ? "" : ` · ${categorySummaries.get(item.id)!.title}`}</option>)}
@@ -342,7 +431,7 @@ export function CommunityExplorer({ map, canLookupChatter = false }: { map: Comm
           </select>
           <div className="community-list-heading"><span aria-live="polite">{formatCount(matches.length)} {matches.length === 1 ? "channel" : "channels"}</span><span>People</span></div>
           {matches.length === 0 ? <p className="community-no-results">No matching channels. Try another name or community. Some channels may not have enough recorded chat activity yet.</p> :
-            <ul className="community-channel-list">{matches.slice(page * 8, page * 8 + 8).map((node) => <li key={node.id}><button onClick={() => select(node, true)} aria-pressed={selected === node.id}>
+            <ul className="community-channel-list">{matches.slice(page * 8, page * 8 + 8).map((node) => <li key={node.id}><button onClick={() => select(node, "search")} aria-pressed={selected === node.id}>
               <span className="community-color" style={{ background: color(node.community) }} /><span>{name(node)}</span><small>{formatCount(participants(node))}</small>
             </button></li>)}</ul>}
           {matches.length > 8 && <div className="community-pagination"><button disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button><span>{page + 1} / {Math.ceil(matches.length / 8)}</span>
@@ -351,14 +440,14 @@ export function CommunityExplorer({ map, canLookupChatter = false }: { map: Comm
       </section>}
 
     {requested.length > 0 && selectedNode == null && <div className="community-details community-glass" role="status"><p>The linked channel is unavailable in this map. Find another channel or use Fit map to reset.</p></div>}
-    {selectedNode != null && <ChannelDetails key={selectedNode.id} node={selectedNode} connections={connections}
+    {selectedNode != null && <ChannelDetails key={selectedNode.id} node={selectedNode} connections={connections} sort={connectionSort} onSort={setConnectionSort}
       period={`${map.windowStart.slice(0, 10)} to ${reportingEnd} UTC`}
       communitySize={communities.find(item => item.id === selectedNode.community)?.nodes.length ?? 0}
       categories={selectedNode.community == null ? null : categorySummaries.get(selectedNode.community) ?? null}
-      onSelect={node => select(node, true)} onClose={() => { setSelected(null); svg.current?.focus(); }} />}
+      onSelect={node => select(node, "connection")} onClose={() => navigate(null, view)} />}
 
 
-    <div className="community-bottom-bar"><button className="community-help-button community-glass" aria-expanded={helpOpen} aria-controls="community-explanation" onClick={() => { setHelpOpen(!helpOpen); setSearchOpen(false); setOptionsOpen(false); setLookupOpen(false); }}>How it works <span aria-hidden="true">?</span></button>
+    <div className="community-bottom-bar"><button className="community-help-button community-glass" aria-expanded={helpOpen} aria-controls="community-explanation" onClick={() => { setPanel(helpOpen ? null : "help"); }}>How it works <span aria-hidden="true">?</span></button>
       <span className="community-hint">Scroll to zoom · Drag to explore · Select a channel</span></div>
     <div className="community-map-controls community-glass" aria-label="Map controls">
       <button aria-label="Zoom in" title="Zoom in (+)" onClick={() => zoom(0.8)}>+</button><button aria-label="Zoom out" title="Zoom out (−)" onClick={() => zoom(1.25)}>−</button>
@@ -366,7 +455,7 @@ export function CommunityExplorer({ map, canLookupChatter = false }: { map: Comm
       <button className="community-fit" onClick={reset} title="Reset zoom and filters (Home)">Fit map</button>
     </div>
     {helpOpen && <section id="community-explanation" className="community-explanation community-glass" aria-labelledby="community-help-title">
-      <div className="community-panel-heading"><h2 id="community-help-title">Reading the map</h2><button className="community-icon-button" aria-label="Close explanation" onClick={() => setHelpOpen(false)}>×</button></div>
+      <div className="community-panel-heading"><h2 id="community-help-title">Reading the map</h2><button className="community-icon-button" aria-label="Close explanation" onClick={dismiss}>×</button></div>
       <p><strong>Each dot is a channel.</strong> Larger dots have more people observed in chat. Lines connect channels with shared people, and colors show detected communities.</p>
       <p>These are recorded chat communities, not all viewers or followers. Position is not geographic, and connections do not establish friendship or affiliation.</p>
       <p>People qualify after 3 messages in a channel{map.coverage.presence != null ? ", or presence on at least two UTC dates at least six hours apart" : ""}. Channels need {thresholds.channelPeople} qualifying people; connections need {thresholds.sharedPeople} shared people. Each channel keeps its 10 strongest connections; a connection is shown when either endpoint keeps it.</p>
