@@ -264,7 +264,9 @@ Require zero non-default locations. Use the same CLI pointed at the recovery
 database with its exact name before connecting a worker. Check counts, a busy and a rare
 user, stream pages, search, community eligibility, linked wire and moderation.
 The scheduled worker attempts at most 1,024 messages every five minutes by
-default (294,912/day ceiling) and skips a conflicting live writer. Monitor
+default (294,912/day ceiling) and skips a conflicting live writer. A batch has
+20 seconds to finish. New chat messages wait in worker memory during a batch and
+keep their original timestamps. Monitor
 archive progress and backlog. Disabling packing leaves dedupe and erasure
 active. Erasure clears both copies and rewrites affected metadata slots within
 the same privacy transaction. PostgreSQL dead tuples, WAL and older backups

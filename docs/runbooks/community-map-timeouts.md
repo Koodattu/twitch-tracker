@@ -1,5 +1,36 @@
 # Community map timeout repair — 2026-10-20
 
+## Single chat pass — 2026-12-26
+
+With the 60-day window, first attempts regularly hit the 300-second presence
+limit. Four attempts on December 20 and 21 failed after about 65 seconds because
+the message query ran out of the container's 256 MB `/dev/shm`. Its parallel hash
+joins, the largest over all raw IRC records, are gone from the new message query.
+
+Old and new queries ran in one read-only production snapshot for the window
+`[2026-10-27, 2026-12-26)`. Member lists and diagnostics had identical hashes.
+
+| Stage | Before | After |
+| --- | ---: | ---: |
+| Logins without a recorded person | | 5 s |
+| Messages (11,406,708 rows) | 81 s | 72 s |
+| Presence (4,588,048 rows) | 250 s | 29 s |
+| Total | 331 s | 106 s |
+
+These are single runs and exclude layout, categories and publication. What changed:
+
+- Presence sorted every chat message as identity evidence, although about 1,000
+  logins needed it. Those logins are now read first, and the message query
+  collects their evidence during its only pass over chat.
+- The planner expected 18 presence contexts instead of 160,000 and unpacked the
+  archived history once per context. Nested loops are disabled for that query.
+- Messages store whether they were relayed, so raw records are looked up only
+  for messages without that flag. None in this window lacked it.
+- Sessions are matched per person, channel and stream instead of per message.
+
+The benchmark described below extracts the SQL from the source files and only
+supports revisions before this change.
+
 ## Production follow-up — 2026-10-21
 
 The original fix was pushed to a feature branch while the VM auto-deployer watches

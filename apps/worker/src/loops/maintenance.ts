@@ -55,7 +55,9 @@ export const runMaintenanceLoop = (context: WorkerContext) => {
 
       const archivedChat = await context.db.transaction(async tx => {
         await tx.execute(sql`set local lock_timeout = '2s'`);
-        await tx.execute(sql`set local statement_timeout = '5s'`);
+        // A timeout discards the whole batch. New chat waits while this runs, so
+        // keep the limit short.
+        await tx.execute(sql`set local statement_timeout = '20s'`);
         return (await tx.execute<{ count: number }>(sql`select pack_chat_history(1024, true) as count`)).rows[0]!.count;
       });
 

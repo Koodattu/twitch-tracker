@@ -133,11 +133,11 @@ describe.skipIf(database == null)("Daily membership retention", () => {
       const history = async () => (await pool.query("select to_jsonb(d)::text from membership_daily_history d order by subject_key")).rows;
       const before = await history();
       const claim = { windowStart: new Date("2020-01-01"), windowEnd: new Date("2020-01-03") } as Parameters<typeof readCommunityPresence>[1];
-      const presence = await readCommunityPresence(db, claim);
+      const presence = await readCommunityPresence(db, claim, []);
       const pack = async () => (await pool.query("select pack_membership_history(32,true) n")).rows[0].n;
       expect(await pack()).toBe(270);
       expect(await history()).toEqual(before);
-      expect(await readCommunityPresence(db, claim)).toEqual(presence);
+      expect(await readCommunityPresence(db, claim, [])).toEqual(presence);
       await expect(pool.query("insert into membership_daily_summaries select (items[1]).* from membership_history_blocks limit 1"))
         .rejects.toMatchObject({ code: "23505" });
       await add("join","2020-01-01 22:00Z",null,null);
@@ -265,9 +265,9 @@ describe.skipIf(database == null)("Daily membership retention", () => {
     await add("part","2020-01-02 03:00Z");
     await add("part","2020-01-02 03:30Z",null,null);
     const claim = { windowStart:new Date("2020-01-01"),windowEnd:new Date("2020-01-03") } as Parameters<typeof readCommunityPresence>[1];
-    const before = await readCommunityPresence(db,claim);
+    const before = await readCommunityPresence(db,claim, []);
     expect(before.members).toHaveLength(1);
     await rollupExpiredMembership(db);
-    expect(await readCommunityPresence(db,claim)).toEqual(before);
+    expect(await readCommunityPresence(db,claim, [])).toEqual(before);
   });
 });
