@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encryptSecret, hashSessionToken, loadConfig } from "@twitch-tracker/config";
-import { appUsers, channelDailyStats, channelEvents, chatMembershipEvents, chatMessages, chatPresenceSnapshots, createDb, oauthAccounts, raids, rawEventsubEvents, sessions, streamActivityBuckets, streamSessions, streamSnapshots, subjectPrivacyStates, twitchUsers } from "@twitch-tracker/db";
+import { appUsers, channelEvents, channels, chatMembershipEvents, chatMessages, chatPresenceSnapshots, createDb, oauthAccounts, raids, rawEventsubEvents, sessions, streamActivityBuckets, streamSessions, streamSnapshots, subjectPrivacyStates, twitchUsers } from "@twitch-tracker/db";
+import { addDays, finnishDay, finnishDayStart } from "@twitch-tracker/shared";
 import { eq } from "drizzle-orm";
 import { createApiApp } from "./routes.js";
 import { HTTPException } from "hono/http-exception";
@@ -18,18 +19,22 @@ describe.skipIf(database == null)("Analytics routes with PostgreSQL", () => {
 
   const { db, pool } = database;
   const config = loadConfig({ DATABASE_URL: testDatabaseUrl, SESSION_SECRET: "s".repeat(48) });
-  const app = createApiApp({ config, db });
+  let app: ReturnType<typeof createApiApp>;
   const firstSeen = new Date("2026-09-05T10:00:00.000Z");
   const latestSeen = new Date("2026-09-05T10:03:00.000Z");
   const sessionToken = "analytics-test-session";
   const headers = { Cookie: `twitch_tracker_session=${sessionToken}` };
 
   beforeEach(async () => {
+    // Each app remembers channel names for searches.
+    app = createApiApp({ config, db });
     await pool.query("truncate table twitch_users cascade");
     await db.insert(twitchUsers).values([
       { twitchUserId: "broadcaster", login: "channel" },
       { twitchUserId: "chatter", login: "chatter" }
     ]);
+    // Discovery records the channel before its first session.
+    await db.insert(channels).values({ twitchUserId: "broadcaster", hasBeenSeenFinnish: true });
     await db.insert(streamSessions).values({
       twitchStreamId: "stream",
       broadcasterUserId: "broadcaster",
@@ -354,6 +359,7 @@ describe.skipIf(database == null)("Analytics routes with PostgreSQL", () => {
   it("finds offline Finnish channels without exposing chatter-only, other-language or suppressed identities", async () => {
     const identities = ["offline", "other", "hidden", "opted", "unnamed"];
     await db.insert(twitchUsers).values(identities.map((id) => ({ twitchUserId: id, login: id === "unnamed" ? null : id, displayName: `${id} channel` })));
+    await db.insert(channels).values(identities.map((id) => ({ twitchUserId: id, hasBeenSeenFinnish: id !== "other" })));
     await db.insert(streamSessions).values(identities.map((id) => ({
       twitchStreamId: `${id}-session`, broadcasterUserId: id, startedAt: firstSeen, firstSeenAt: firstSeen,
       lastSeenLiveAt: latestSeen, endedAt: latestSeen, isFinnishEligible: id !== "other", latestTitle: "An earlier broadcast"
@@ -402,6 +408,42 @@ describe.skipIf(database == null)("Analytics routes with PostgreSQL", () => {
       const result = await app.request(`/api/channels?${new URLSearchParams({ q })}`);
       expect((await result.json()).data.items).toEqual([]);
     }
+  });
+
+  it("suggests visible Finnish channels, exact and leading matches first", async () => {
+    const people = ["annika", "nikanna", "anna", "annahidden", "annaopted", "annaother"];
+    await db.insert(twitchUsers).values(people.map((id) => ({ twitchUserId: id, login: id, displayName: id.toUpperCase() })));
+    await db.insert(channels).values(people.map((id, index) => ({ twitchUserId: id, hasBeenSeenFinnish: id !== "annaother",
+      lastSeenFinnishAt: new Date(firstSeen.getTime() - index * 60_000) })));
+    await db.insert(streamSessions).values(people.map((id) => ({ twitchStreamId: id, broadcasterUserId: id, startedAt: firstSeen,
+      lastSeenLiveAt: id === "annika" ? new Date() : latestSeen, isFinnishEligible: true })));
+    const suggest = async (q: string) => (await (await app.request(`/api/channel-suggestions?${new URLSearchParams({ q })}`)).json()).data;
+    expect((await suggest("ANN")).map((item: { login: string }) => item.login)).toEqual(["annika", "anna", "annahidden", "annaopted", "nikanna", "channel"]);
+    // Privacy choices apply at once, although names are remembered for minutes.
+    await db.insert(subjectPrivacyStates).values([
+      { twitchUserId: "annahidden", publicProfileHidden: true }, { twitchUserId: "annaopted", trackingOptedOut: true }
+    ]);
+    expect(await suggest("anna")).toEqual([
+      { login: "anna", displayName: "ANNA", profileImageUrl: null, isLive: false },
+      { login: "nikanna", displayName: "NIKANNA", profileImageUrl: null, isLive: false }
+    ]);
+    expect((await suggest("annika"))[0].isLive).toBe(true);
+    expect(await suggest("a%")).toEqual([]);
+    expect((await app.request("/api/channel-suggestions?q=")).status).toBe(400);
+  });
+
+  it("lists each stream with its time-weighted average and peak viewers", async () => {
+    await db.insert(streamSessions).values({ twitchStreamId: "unmeasured", broadcasterUserId: "broadcaster", startedAt: new Date(firstSeen.getTime() - 86_400_000), endedAt: firstSeen });
+    await db.insert(streamActivityBuckets).values([
+      { twitchStreamId: "stream", bucketStart: firstSeen, bucketMinutes: 1, viewerCountAvg: 100, viewerCountMax: 120 },
+      { twitchStreamId: "stream", bucketStart: new Date(firstSeen.getTime() + 60_000), bucketMinutes: 5, viewerCountAvg: 10, viewerCountMax: 12 },
+      { twitchStreamId: "stream", bucketStart: new Date(firstSeen.getTime() + 6 * 60_000), bucketMinutes: 5, messageCount: 25 }
+    ]);
+    const expected = [{ twitchStreamId: "stream", viewerCountAvg: 25, viewerCountMax: 120 }, { twitchStreamId: "unmeasured", viewerCountAvg: null, viewerCountMax: null }];
+    expect((await (await app.request("/api/channels/channel/sessions")).json()).data.items).toMatchObject(expected);
+    const overview = (await (await app.request("/api/channels/channel/overview")).json()).data;
+    expect(overview.recentSessions).toMatchObject(expected);
+    expect(overview.liveSession).toMatchObject(expected[0]!);
   });
 
   it("uses only visible channels for the directory cutoff and keeps ties across pages", async () => {
@@ -453,6 +495,7 @@ describe.skipIf(database == null)("Analytics routes with PostgreSQL", () => {
   it("paginates matching channels with a stable order and no repeated channels", async () => {
     const ids = Array.from({ length: 52 }, (_, index) => `directory-${String(index).padStart(2, "0")}`);
     await db.insert(twitchUsers).values(ids.map((id) => ({ twitchUserId: id, login: id })));
+    await db.insert(channels).values(ids.map((id) => ({ twitchUserId: id, hasBeenSeenFinnish: true })));
     await db.insert(streamSessions).values(ids.map((id) => ({ twitchStreamId: `${id}-stream`, broadcasterUserId: id,
       startedAt: latestSeen, firstSeenAt: latestSeen, lastSeenLiveAt: latestSeen, endedAt: latestSeen, isFinnishEligible: true })));
     const first = await app.request("/api/channels?q=directory");
@@ -720,19 +763,20 @@ describe.skipIf(database == null)("Analytics routes with PostgreSQL", () => {
     expect((await publicApp.request("/api/private/streams/stream/messages", { headers })).status).toBe(200);
   });
 
-  it("reviews a historical channel period with matching UTC boundaries for audience, airtime and chat", async () => {
+  it("reviews a historical channel period with matching Finnish day boundaries for audience, airtime and chat", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-09-10T12:00:00Z"));
     try {
       await db.insert(streamSessions).values({ twitchStreamId: "midnight", broadcasterUserId: "broadcaster",
-        startedAt: new Date("2026-08-31T23:57:00Z"), endedAt: new Date("2026-09-01T00:06:00Z") });
+        startedAt: new Date("2026-08-31T20:57:00Z"), endedAt: new Date("2026-08-31T21:06:00Z") });
       await db.insert(streamSnapshots).values([
-        { twitchStreamId: "midnight", broadcasterUserId: "broadcaster", observedAt: new Date("2026-08-31T23:58:00Z"), viewerCount: 10, title: "Night stream", categoryId: "game", categoryName: "Game" },
-        { twitchStreamId: "midnight", broadcasterUserId: "broadcaster", observedAt: new Date("2026-09-01T00:04:00Z"), viewerCount: 40 }
+        { twitchStreamId: "midnight", broadcasterUserId: "broadcaster", observedAt: new Date("2026-08-31T20:58:00Z"), viewerCount: 10, title: "Night stream", categoryId: "game", categoryName: "Game" },
+        { twitchStreamId: "midnight", broadcasterUserId: "broadcaster", observedAt: new Date("2026-08-31T21:04:00Z"), viewerCount: 40 }
       ]);
-      await db.insert(channelDailyStats).values([
-        { broadcasterUserId: "broadcaster", day: "2026-09-07", messageCount: 25 },
-        { broadcasterUserId: "broadcaster", day: "2026-09-08", messageCount: 999 }
+      await db.insert(streamActivityBuckets).values([
+        { twitchStreamId: "midnight", bucketStart: new Date("2026-08-31T20:55:00Z"), bucketMinutes: 5, messageCount: 999 },
+        { twitchStreamId: "midnight", bucketStart: new Date("2026-09-07T20:55:00Z"), bucketMinutes: 5, messageCount: 25 },
+        { twitchStreamId: "midnight", bucketStart: new Date("2026-09-07T21:00:00Z"), bucketMinutes: 5, messageCount: 999 }
       ]);
       const response = await app.request("/api/channels/channel/overview?days=7&end=2026-09-07");
       expect(response.status).toBe(200);
@@ -745,11 +789,11 @@ describe.skipIf(database == null)("Analytics routes with PostgreSQL", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it("drills into streams active on a UTC day, including overnight streams but excluding boundary-only overlap", async () => {
+  it("drills into streams active on a Finnish day, including overnight streams but excluding boundary-only overlap", async () => {
     await db.insert(streamSessions).values([
-      { twitchStreamId: "overnight", broadcasterUserId: "broadcaster", startedAt: new Date("2026-09-04T23:58:00Z"), endedAt: new Date("2026-09-05T00:04:00Z") },
-      { twitchStreamId: "ends-at-midnight", broadcasterUserId: "broadcaster", startedAt: new Date("2026-09-04T23:00:00Z"), endedAt: new Date("2026-09-05T00:00:00Z") },
-      { twitchStreamId: "starts-tomorrow", broadcasterUserId: "broadcaster", startedAt: new Date("2026-09-06T00:00:00Z") },
+      { twitchStreamId: "overnight", broadcasterUserId: "broadcaster", startedAt: new Date("2026-09-04T20:58:00Z"), endedAt: new Date("2026-09-04T21:04:00Z") },
+      { twitchStreamId: "ends-at-midnight", broadcasterUserId: "broadcaster", startedAt: new Date("2026-09-04T20:00:00Z"), endedAt: new Date("2026-09-04T21:00:00Z") },
+      { twitchStreamId: "starts-tomorrow", broadcasterUserId: "broadcaster", startedAt: new Date("2026-09-05T21:00:00Z") },
       { twitchStreamId: "another-channel", broadcasterUserId: "chatter", startedAt: firstSeen }
     ]);
     const response = await app.request("/api/channels/channel/sessions?day=2026-09-05");
@@ -769,9 +813,12 @@ describe.skipIf(database == null)("Analytics routes with PostgreSQL", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-09-10T12:00:00Z"));
     try {
-      await db.insert(channelDailyStats).values([
-        { broadcasterUserId: "broadcaster", day: "2024-02-29", messageCount: 20 },
-        { broadcasterUserId: "broadcaster", day: "2024-03-02", messageCount: 999 }
+      await db.insert(streamSessions).values(["2024-02-29", "2024-03-02"].map((day) => ({
+        twitchStreamId: day, broadcasterUserId: "broadcaster", startedAt: new Date(`${day}T10:00:00Z`), endedAt: new Date(`${day}T11:00:00Z`)
+      })));
+      await db.insert(streamActivityBuckets).values([
+        { twitchStreamId: "2024-02-29", bucketStart: new Date("2024-02-29T10:00:00Z"), bucketMinutes: 5, messageCount: 20 },
+        { twitchStreamId: "2024-03-02", bucketStart: new Date("2024-03-02T10:00:00Z"), bucketMinutes: 5, messageCount: 999 }
       ]);
       const historical = (await (await app.request("/api/channels/channel/overview?days=90&end=2024-03-01")).json()).data;
       expect([historical.fromDay, historical.toDay]).toEqual(["2023-12-03", "2024-03-01"]);
@@ -787,7 +834,7 @@ describe.skipIf(database == null)("Analytics routes with PostgreSQL", () => {
     await db.insert(streamSessions).values(Array.from({ length: 51 }, (_, index) => ({
       twitchStreamId: `day-${index.toString().padStart(2, "0")}`, broadcasterUserId: "broadcaster", startedAt: firstSeen
     })));
-    await db.insert(streamSessions).values({ twitchStreamId: "outside-day", broadcasterUserId: "broadcaster", startedAt: new Date("2026-09-06T00:00:00Z") });
+    await db.insert(streamSessions).values({ twitchStreamId: "outside-day", broadcasterUserId: "broadcaster", startedAt: new Date("2026-09-05T21:00:00Z") });
     const first = (await (await app.request("/api/channels/channel/sessions?day=2026-09-05")).json()).data;
     const second = (await (await app.request("/api/channels/channel/sessions?day=2026-09-05&page=2")).json()).data;
     expect(first.items).toHaveLength(50);
@@ -796,7 +843,7 @@ describe.skipIf(database == null)("Analytics routes with PostgreSQL", () => {
     expect(second.hasMore).toBe(false);
   });
 
-  it("bounds channel snapshot reads and does not query raw chat or activity buckets", async () => {
+  it("bounds channel snapshot reads and counts chat from stream intervals, not raw messages", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-09-06T12:00:00Z"));
     const querySpy = vi.spyOn(pool, "query");
@@ -813,11 +860,11 @@ describe.skipIf(database == null)("Analytics routes with PostgreSQL", () => {
         const query: unknown = call[0];
         return typeof query === "string" ? query : query != null && typeof query === "object" && "text" in query ? String(query.text) : "";
       }).join("\n");
-      expect(queries).toContain("channel_daily_stats");
+      expect(queries).toContain("stream_activity_history");
       expect(queries).toContain('"stream_snapshot_history"."broadcaster_user_id" =');
       expect(queries).toContain('"stream_snapshot_history"."observed_at" >=');
       expect(queries).toContain('"stream_snapshot_history"."observed_at" <');
-      expect(queries).not.toMatch(/stream_activity_history|channel_activity_history|stream_activity_buckets|chat_history|chat_messages|chat_membership_events|chat_presence_|raw_irc_messages|raw_eventsub_events/);
+      expect(queries).not.toMatch(/channel_activity_history|stream_activity_buckets|chat_history|chat_messages|chat_membership_events|chat_presence_|raw_irc_messages|raw_eventsub_events/);
     } finally {
       querySpy.mockRestore();
       vi.useRealTimers();
@@ -852,12 +899,12 @@ describe.skipIf(database == null)("Analytics routes with PostgreSQL", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-09-30T12:00:00Z"));
     try {
-      await db.update(streamSessions).set({ startedAt: new Date("2026-08-31T22:00:00Z"), endedAt: new Date("2026-09-01T00:09:00Z") }).where(eq(streamSessions.twitchStreamId, "stream"));
-      await db.insert(streamSessions).values({ twitchStreamId: "uncategorized", broadcasterUserId: "broadcaster", startedAt: new Date("2026-09-01T01:00:00Z"), endedAt: new Date("2026-09-01T01:03:00Z") });
+      await db.update(streamSessions).set({ startedAt: new Date("2026-08-31T19:00:00Z"), endedAt: new Date("2026-08-31T21:09:00Z") }).where(eq(streamSessions.twitchStreamId, "stream"));
+      await db.insert(streamSessions).values({ twitchStreamId: "uncategorized", broadcasterUserId: "broadcaster", startedAt: new Date("2026-08-31T22:00:00Z"), endedAt: new Date("2026-08-31T22:03:00Z") });
       await db.insert(streamSnapshots).values([
-        { twitchStreamId: "stream", broadcasterUserId: "broadcaster", observedAt: new Date("2026-08-31T22:00:00Z"), viewerCount: 999, title: "Game night", categoryId: "game", categoryName: "Game" },
-        ...[20, 40, 60].map((viewerCount, index) => ({ twitchStreamId: "stream", broadcasterUserId: "broadcaster", observedAt: new Date(`2026-09-01T00:0${index * 3}:00Z`), viewerCount })),
-        { twitchStreamId: "uncategorized", broadcasterUserId: "broadcaster", observedAt: new Date("2026-09-01T01:00:00Z"), viewerCount: 20 }
+        { twitchStreamId: "stream", broadcasterUserId: "broadcaster", observedAt: new Date("2026-08-31T19:00:00Z"), viewerCount: 999, title: "Game night", categoryId: "game", categoryName: "Game" },
+        ...[20, 40, 60].map((viewerCount, index) => ({ twitchStreamId: "stream", broadcasterUserId: "broadcaster", observedAt: new Date(`2026-08-31T21:0${index * 3}:00Z`), viewerCount })),
+        { twitchStreamId: "uncategorized", broadcasterUserId: "broadcaster", observedAt: new Date("2026-08-31T22:00:00Z"), viewerCount: 20 }
       ]);
       const response = await app.request("/api/channels/channel/overview");
       expect(response.status).toBe(200);
@@ -870,9 +917,9 @@ describe.skipIf(database == null)("Analytics routes with PostgreSQL", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it("uses the same 30 UTC calendar days for channel chart and totals", async () => {
-    const today = new Date().toISOString().slice(0, 10);
-    const dayAt = (offset: number) => new Date(Date.parse(today) + offset * 86_400_000).toISOString().slice(0, 10);
+  it("uses the same 30 Finnish calendar days for channel chart and totals", async () => {
+    const today = finnishDay();
+    const dayAt = (offset: number) => addDays(today, offset);
     await db.update(streamSessions).set({ startedAt: new Date(dayAt(-31)), endedAt: new Date(dayAt(-30)) }).where(eq(streamSessions.twitchStreamId, "stream"));
     await db.insert(streamSessions).values([
       { twitchStreamId: "first-day", broadcasterUserId: "broadcaster", startedAt: new Date(`${dayAt(-29)}T10:00:00Z`), endedAt: new Date(`${dayAt(-29)}T11:00:00Z`) },
@@ -886,13 +933,13 @@ describe.skipIf(database == null)("Analytics routes with PostgreSQL", () => {
       ...["11:00", "11:30"].map((time) => ({ twitchStreamId: "yesterday-two", broadcasterUserId: "broadcaster", observedAt: new Date(`${dayAt(-1)}T${time}:00Z`), viewerCount: 20, categoryId: "chat", categoryName: "Just Chatting" })),
       { twitchStreamId: "another-channel", broadcasterUserId: "chatter", observedAt: new Date(`${dayAt(-1)}T10:00:00Z`), viewerCount: 99999, categoryId: "other", categoryName: "Other" }
     ]);
-    await db.insert(channelDailyStats).values([
-      { broadcasterUserId: "broadcaster", day: dayAt(-30), streamCount: 100, liveSeconds: 99999, viewerCountMax: 99999, viewerCountAvg: 99999, messageCount: 99999 },
-      { broadcasterUserId: "broadcaster", day: dayAt(-29), streamCount: 1, liveSeconds: 3600, viewerCountMax: 30, viewerCountAvg: 10, messageCount: 50 },
-      { broadcasterUserId: "broadcaster", day: dayAt(-1), streamCount: 0, messageCount: 5 },
-      { broadcasterUserId: "broadcaster", day: today, streamCount: 2, liveSeconds: 7200, viewerCountMax: 50, viewerCountAvg: 20, messageCount: 100 },
-      { broadcasterUserId: "broadcaster", day: dayAt(1), streamCount: 100, liveSeconds: 99999, viewerCountMax: 99999, viewerCountAvg: 99999, messageCount: 99999 },
-      { broadcasterUserId: "chatter", day: today, streamCount: 100, messageCount: 99999 }
+    await db.insert(streamActivityBuckets).values([
+      { twitchStreamId: "stream", bucketStart: new Date(dayAt(-30)), bucketMinutes: 5, messageCount: 99999 },
+      { twitchStreamId: "first-day", bucketStart: new Date(`${dayAt(-29)}T10:00:00Z`), bucketMinutes: 5, messageCount: 50 },
+      { twitchStreamId: "yesterday-two", bucketStart: new Date(`${dayAt(-1)}T11:00:00Z`), bucketMinutes: 5, messageCount: 5 },
+      { twitchStreamId: "yesterday-two", bucketStart: finnishDayStart(today), bucketMinutes: 5, messageCount: 100 },
+      { twitchStreamId: "yesterday-two", bucketStart: finnishDayStart(dayAt(1)), bucketMinutes: 5, messageCount: 99999 },
+      { twitchStreamId: "another-channel", bucketStart: new Date(`${dayAt(-1)}T10:00:00Z`), bucketMinutes: 5, messageCount: 99999 }
     ]);
     const response = await app.request("/api/channels/channel/overview");
     expect(response.status).toBe(200);
@@ -900,6 +947,9 @@ describe.skipIf(database == null)("Analytics routes with PostgreSQL", () => {
     expect(data.fromDay).toBe(dayAt(-29));
     expect(data.toDay).toBe(today);
     expect(data.daily.map((day: { day: string }) => day.day)).toEqual([dayAt(-29), dayAt(-1), today]);
+    // The day table lists days with a stream, using the chart's figures.
+    const table = (await (await app.request("/api/channels/channel/daily")).json()).data.items;
+    expect(table.slice(0, 2)).toEqual([data.daily[1], data.daily[0]]);
     expect(data.daily[2].viewerCountAvg).toBeNull();
     expect(data.totals).toEqual({ streamCount: 3, liveSeconds: 10800, messageCount: 155, viewerCountMax: 50, viewerCountAvg: 17 });
     expect(data.topCategories).toEqual([
@@ -930,10 +980,13 @@ describe.skipIf(database == null)("Analytics routes with PostgreSQL", () => {
       case "sessions": await db.insert(streamSessions).values(Array.from({ length: 50 }, (_, index) => ({
         twitchStreamId: `session-${index}`, broadcasterUserId: "broadcaster", startedAt: firstSeen
       }))); break;
-      case "daily": await db.insert(channelDailyStats).values([
-        ...Array.from({ length: 51 }, (_, index) => ({ broadcasterUserId: "broadcaster", day: new Date(firstSeen.getTime() - index * 86_400_000).toISOString().slice(0, 10) })),
-        { broadcasterUserId: "chatter", day: firstSeen.toISOString().slice(0, 10), messageCount: 99999 }
-      ]); break;
+      case "daily":
+        await db.insert(streamSessions).values(Array.from({ length: 50 }, (_, index) => {
+          const startedAt = new Date(firstSeen.getTime() - (index + 1) * 86_400_000);
+          return { twitchStreamId: `daily-${index}`, broadcasterUserId: "broadcaster", startedAt, endedAt: new Date(startedAt.getTime() + 3_600_000) };
+        }));
+        await db.insert(streamActivityBuckets).values({ twitchStreamId: "other-channel-stream", bucketStart: firstSeen, bucketMinutes: 5, messageCount: 99999 });
+        break;
       case "observations": await db.insert(streamSnapshots).values([
         ...Array.from({ length: 51 }, () => ({ broadcasterUserId: "broadcaster", twitchStreamId: "stream", observedAt: firstSeen })),
         { broadcasterUserId: "chatter", twitchStreamId: "other-channel-stream", observedAt: latestSeen }

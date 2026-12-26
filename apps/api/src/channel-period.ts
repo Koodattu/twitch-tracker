@@ -1,4 +1,4 @@
-import type { ChannelCategory, ChannelDay } from "@twitch-tracker/shared";
+import { addDays, finnishDay, finnishDayStart, type ChannelCategory, type ChannelDay } from "@twitch-tracker/shared";
 
 type PeriodSession = { twitchStreamId: string; startedAt: Date; endedAt: Date | null; lastSeenLiveAt: Date };
 type PeriodSample = { twitchStreamId: string; observedAt: Date; viewerCount: number | null; categoryId: string | null; categoryName: string | null };
@@ -11,8 +11,22 @@ export function summarizeChannelPeriod(input: {
   const from = input.from.getTime(), to = input.to.getTime();
   const days = new Map<string, ChannelDay & { viewerSeconds: number; viewerIntegral: number }>();
   const categories = new Map<string, ChannelCategory & { viewerSeconds: number; viewerIntegral: number }>();
-  const dayAt = (time: number) => {
-    const day = new Date(time).toISOString().slice(0, 10);
+  // Finnish days last 23 or 25 hours when the clocks change.
+  const calendar: { day: string; start: number; end: number }[] = [];
+  for (let day = finnishDay(input.from), start = finnishDayStart(day).getTime(); start < to;) {
+    const next = addDays(day, 1);
+    const end = finnishDayStart(next).getTime();
+    calendar.push({ day, start, end });
+    day = next;
+    start = end;
+  }
+  const calendarDay = (time: number) => {
+    let index = Math.min(calendar.length - 1, Math.floor((time - calendar[0]!.start) / 86_400_000));
+    while (calendar[index]!.start > time) index--;
+    while (calendar[index]!.end <= time) index++;
+    return calendar[index]!;
+  };
+  const dayRecord = (day: string) => {
     let record = days.get(day);
     if (record == null) {
       record = { day, streamCount: 0, liveSeconds: 0, viewerCountMax: null, viewerCountAvg: null, messageCount: 0, viewerSeconds: 0, viewerIntegral: 0 };
@@ -20,10 +34,12 @@ export function summarizeChannelPeriod(input: {
     }
     return record;
   };
+  const dayAt = (time: number) => dayRecord(calendarDay(time).day);
   const splitDays = (start: number, end: number, visit: (day: ReturnType<typeof dayAt>, seconds: number) => void) => {
     for (let cursor = Math.max(from, start); cursor < Math.min(to, end);) {
-      const next = Math.min(to, end, (Math.floor(cursor / 86_400_000) + 1) * 86_400_000);
-      visit(dayAt(cursor), (next - cursor) / 1000);
+      const day = calendarDay(cursor);
+      const next = Math.min(to, end, day.end);
+      visit(dayRecord(day.day), (next - cursor) / 1000);
       cursor = next;
     }
   };
@@ -36,8 +52,7 @@ export function summarizeChannelPeriod(input: {
     splitDays(start, end, (day, seconds) => { day.liveSeconds += seconds; });
   }
   for (const message of input.messages) {
-    const time = Date.parse(message.day);
-    if (time >= from && time < to) dayAt(time).messageCount = message.messageCount;
+    if (calendar.some(({ day }) => day === message.day)) dayRecord(message.day).messageCount = message.messageCount;
   }
   const samples = [...input.samples].sort((a, b) => a.twitchStreamId.localeCompare(b.twitchStreamId) || a.observedAt.getTime() - b.observedAt.getTime());
   for (const [index, sample] of samples.entries()) {

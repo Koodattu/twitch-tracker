@@ -48,6 +48,7 @@ import { HTTPException } from "hono/http-exception";
 import { routePath } from "hono/route";
 import type { MiddlewareHandler } from "hono";
 import { z } from "zod";
+import { createChannelSearch } from "./channel-search.js";
 import { createVodThumbnailLookup } from "./vod-thumbnails.js";
 import { getStreamDetail, getStreamOverview, streamDetailQuerySchema } from "./stream-detail.js";
 import { channelDetailQuerySchema, channelOverviewQuerySchema, getChannelDetail, getChannelOverview } from "./channel-detail.js";
@@ -98,6 +99,7 @@ const channelDirectoryQuerySchema = z.object({
   q: z.string().trim().max(100).default(""),
   page: detailPageNumberSchema
 });
+const channelSuggestionsQuerySchema = z.object({ q: z.string().trim().min(1).max(100) });
 const channelViewerHistoryQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(500).default(500)
 });
@@ -224,6 +226,7 @@ const publicSubjectVisibilityCondition = or(
 export const createApiApp = ({ config, db }: CreateApiAppInput) => {
   const app = new Hono<ApiBindings>();
   const getVodThumbnail = createVodThumbnailLookup(config);
+  const channelSearch = createChannelSearch(db);
 
   app.onError((error, c) => {
     if (error instanceof z.ZodError) {
@@ -654,9 +657,21 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
     });
   });
 
+  app.get("/api/channel-suggestions", async (c) => {
+    const { q } = channelSuggestionsQuerySchema.parse(c.req.query());
+    c.header("Cache-Control", "private, max-age=30");
+    return c.json({ data: await channelSearch.suggest(q) });
+  });
+
   app.get("/api/channels", async (c) => {
     const query = channelDirectoryQuerySchema.parse(c.req.query());
     const canSeeSuppressed = await hasAdminAccess(c);
+    c.header("Cache-Control", "private, no-store");
+    if (query.q !== "") {
+      const rows = await channelSearch.search({ query: query.q, pattern: `%${escapeLikePattern(query.q)}%`, includeHidden: canSeeSuppressed,
+        limit: detailPageSize + 1, offset: (query.page - 1) * detailPageSize });
+      return c.json({ data: { ...detailPage(rows, query.page), pageSize: detailPageSize } });
+    }
     const db = c.get("db");
     // A channel's history remains discoverable after its Finnish stream ends.
     const fields = {
@@ -683,14 +698,13 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
       .leftJoin(subjectPrivacyStates, eq(twitchUsers.twitchUserId, subjectPrivacyStates.twitchUserId))
       .where(and(eligible, visible))
       .orderBy(desc(streamSessions.startedAt)).limit(Math.min(needed * 2, probeLimit)).as("sample");
-    const floor = query.q !== "" || needed > probeLimit ? undefined : sql`stream_sessions.started_at >= coalesce((
+    const floor = needed > probeLimit ? undefined : sql`stream_sessions.started_at >= coalesce((
       select min(started_at) from ${sample} having count(distinct broadcaster_user_id) >= ${needed}
     ), '-infinity'::timestamptz)`;
     const latest = db.selectDistinctOn([streamSessions.broadcasterUserId], fields).from(streamSessions)
       .where(and(eligible, floor))
       .orderBy(streamSessions.broadcasterUserId, desc(streamSessions.startedAt), desc(streamSessions.twitchStreamId))
       .as("latest_finnish_stream");
-    const searchPattern = `%${escapeLikePattern(query.q)}%`;
     const rows = await db.select({
       twitchUserId: twitchUsers.twitchUserId, login: twitchUsers.login,
       displayName: twitchUsers.displayName, profileImageUrl: twitchUsers.profileImageUrl,
@@ -700,16 +714,9 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
     }).from(latest)
       .innerJoin(twitchUsers, eq(latest.broadcasterUserId, twitchUsers.twitchUserId))
       .leftJoin(subjectPrivacyStates, eq(twitchUsers.twitchUserId, subjectPrivacyStates.twitchUserId))
-      .where(and(
-        visible,
-        query.q === "" ? undefined : or(
-          ilike(twitchUsers.login, searchPattern), ilike(twitchUsers.displayName, searchPattern),
-          ilike(latest.latestTitle, searchPattern), ilike(latest.latestCategoryName, searchPattern)
-        )
-      ))
+      .where(visible)
       .orderBy(desc(latest.startedAt), twitchUsers.login, twitchUsers.twitchUserId)
       .limit(detailPageSize + 1).offset((query.page - 1) * detailPageSize);
-    c.header("Cache-Control", "private, no-store");
     return c.json({ data: { ...detailPage(rows, query.page), pageSize: detailPageSize } });
   });
 
@@ -752,9 +759,9 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
       if ([...(kind === "overview" ? ["days", "end"] : []), "day"].some((key) => (c.req.queries(key)?.length ?? 0) > 1)) {
         return c.json({ error: { code: "invalid_query", message: "Use one value for each period or date option." } }, 400);
       }
-      if (!query.success) return c.json({ error: { code: "invalid_query", message: "Check the page number and UTC date." } }, 400);
+      if (!query.success) return c.json({ error: { code: "invalid_query", message: "Check the page number and date." } }, 400);
       const period = channelOverviewQuerySchema.safeParse(kind === "overview" ? c.req.query() : {});
-      if (!period.success) return c.json({ error: { code: "invalid_query", message: "Choose 7, 30 or 90 days and a valid past or current UTC end date." } }, 400);
+      if (!period.success) return c.json({ error: { code: "invalid_query", message: "Choose 7, 30 or 90 days and a valid past or current end date." } }, 400);
       const [channel] = await c.get("db").select({
         twitchUserId: twitchUsers.twitchUserId,
         publicProfileHidden: subjectPrivacyStates.publicProfileHidden,
@@ -766,9 +773,10 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
         return c.json({ error: { code: "not_found", message: "Channel not found." } }, 404);
       }
       c.header("Cache-Control", "private, no-store");
+      const maxGapSeconds = Math.max(config.DISCOVERY_INTERVAL_MS, config.KNOWN_CHANNEL_DISCOVERY_INTERVAL_MS) * 2 / 1000;
       const data = kind === "overview"
-        ? await getChannelOverview(c.get("db"), channel.twitchUserId, Math.max(config.DISCOVERY_INTERVAL_MS, config.KNOWN_CHANNEL_DISCOVERY_INTERVAL_MS) * 2 / 1000, period.data)
-        : await getChannelDetail(c.get("db"), channel.twitchUserId, kind, query.data.page, query.data.day);
+        ? await getChannelOverview(c.get("db"), channel.twitchUserId, maxGapSeconds, period.data)
+        : await getChannelDetail(c.get("db"), channel.twitchUserId, kind, maxGapSeconds, query.data.page, query.data.day);
       return c.json({ data });
     });
   }

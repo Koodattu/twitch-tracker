@@ -5,7 +5,7 @@ import type { StreamBucket, StreamDetailPage, StreamMembership, StreamObservatio
 import { getApiData, getAuthenticatedApiInit, getPublicApiInit } from "../../../api-client";
 import { formatCount, formatDateTime, formatEventType, formatStatus } from "../../../format";
 import { StatusPill } from "../../../ui";
-import { DetailTable, DetailUnavailable } from "../../../detail-ui";
+import { DetailTable, DetailUnavailable, type Column } from "../../../detail-ui";
 import { getDetailPageNumber, getStreamSession } from "../stream-data";
 import { streamViewParams } from "../stream-view";
 
@@ -45,17 +45,17 @@ async function DataTable({ streamId, view, page, pathname, inspection }: { strea
   const privateData = view === "membership" || view === "presence";
   const init = await (privateData ? getAuthenticatedApiInit() : getPublicApiInit());
   const endpoint = `${privateData ? "/api/private/streams" : "/api/streams"}/${encodeURIComponent(streamId)}/${view}?page=${page}`;
-  function table<T>(data: StreamDetailPage<T> | null, columns: string[], row: (item: T) => ReactNode) {
+  function table<T>(data: StreamDetailPage<T> | null, columns: Column[], row: (item: T) => ReactNode) {
     return <DetailTable data={data} columns={columns} row={row} label={views[view]} pathname={pathname} filters={{ view, ...inspection }} privateData={privateData} />;
   }
   switch (view) {
-    case "observations": return table(await getApiData<StreamDetailPage<StreamObservation>>(endpoint, init), ["Observed", "Viewers", "Category", "Title"], (item) =>
+    case "observations": return table(await getApiData<StreamDetailPage<StreamObservation>>(endpoint, init), ["Observed", { number: "Viewers" }, "Category", "Title"], (item) =>
       <tr key={item.id}><td className="time-cell">{formatDateTime(item.observedAt)}</td><td className="number-cell">{formatCount(item.viewerCount)}</td><td>{item.categoryName ?? "Unknown"}</td><td className="message-cell">{item.title ?? "Untitled"}</td></tr>);
-    case "buckets": return table(await getApiData<StreamDetailPage<StreamBucket>>(endpoint, init), ["Interval (UTC)", "Minutes", "Avg / peak viewers", "Messages", "Active chatters", "Joins / parts", "Events"], (item) =>
+    case "buckets": return table(await getApiData<StreamDetailPage<StreamBucket>>(endpoint, init), ["Interval", { number: "Minutes" }, { number: "Avg / peak viewers" }, { number: "Messages" }, { number: "Active chatters" }, { number: "Joins / parts" }, "Events"], (item) =>
       <tr key={`${item.bucketStart}:${item.bucketMinutes}`}><td className="time-cell">{formatDateTime(item.bucketStart)}</td><td className="number-cell">{item.bucketMinutes}</td><td className="number-cell">{formatCount(item.viewerCountAvg)} / {formatCount(item.viewerCountMax)}</td><td className="number-cell">{formatCount(item.messageCount)}</td><td className="number-cell">{formatCount(item.activeChatterCount)}</td><td className="number-cell">{formatCount(item.joinCount)} / {formatCount(item.partCount)}</td><td>{Object.entries(item.eventCounts).map(([name, count]) => `${formatEventType(name)}: ${formatCount(count)}`).join(", ") || "—"}</td></tr>);
-    case "membership": return table(await getApiData<StreamDetailPage<StreamMembership>>(endpoint, init), ["Time", "Chatter", "Event", "Source", "Confidence"], (item) =>
+    case "membership": return table(await getApiData<StreamDetailPage<StreamMembership>>(endpoint, init), ["Time", "Chatter", "Event", "Source", { number: "Confidence" }], (item) =>
       <tr key={item.id}><td className="time-cell">{formatDateTime(item.eventAt ?? item.receivedAt)}</td><td>{item.chatterLogin == null ? "Unknown chatter" : <Link href={`/chatters/${item.chatterLogin}`} prefetch={false}>{item.chatterLogin}</Link>}</td><td><StatusPill tone={item.eventType === "join" ? "success" : "neutral"}>{formatStatus(item.eventType)}</StatusPill></td><td>{formatStatus(item.source)}</td><td className="number-cell">{item.confidence}%</td></tr>);
-    case "presence": return table(await getApiData<StreamDetailPage<StreamPresence>>(endpoint, init), ["Sampled", "Chatters", "Pages", "Source", "Confidence", "Status"], (item) =>
+    case "presence": return table(await getApiData<StreamDetailPage<StreamPresence>>(endpoint, init), ["Sampled", { number: "Chatters" }, { number: "Pages" }, "Source", { number: "Confidence" }, "Status"], (item) =>
       <tr key={item.id}><td className="time-cell">{formatDateTime(item.sampledAt)}</td><td className="number-cell">{formatCount(item.chatterCount)}</td><td className="number-cell">{formatCount(item.pageCount)}</td><td>{formatStatus(item.source)}</td><td className="number-cell">{item.confidence}%</td><td><StatusPill tone={item.requestStatus === "succeeded" ? "success" : "warning"}>{formatStatus(item.requestStatus)}</StatusPill></td></tr>);
   }
 }

@@ -1,4 +1,4 @@
-import { channelPeriodDays, earliestChannelPeriodEnd, isChannelDay, type ChannelPeriodDays } from "@twitch-tracker/shared";
+import { addDays, channelPeriodDays, earliestChannelPeriodEnd, isChannelDay, type ChannelPeriodDays } from "@twitch-tracker/shared";
 
 export type ChannelView = { days: ChannelPeriodDays; end: string | undefined; measure: "viewers" | "messages"; day: string | undefined };
 export type ChannelSearch = Record<string, string | string[] | undefined>;
@@ -15,7 +15,7 @@ export function readChannelView(search: ChannelSearch, today: string): ChannelVi
   const days = validDays ? Number(search.days) as ChannelPeriodDays : 30;
   const end = isChannelDay(search.end, today) && search.end >= earliestChannelPeriodEnd ? search.end : undefined;
   const toDay = end ?? today;
-  const fromDay = new Date(Date.parse(toDay) - (days - 1) * 86_400_000).toISOString().slice(0, 10);
+  const fromDay = addDays(toDay, 1 - days);
   const day = isChannelDay(search.day, today) && search.day >= fromDay && search.day <= toDay ? search.day : undefined;
   return {
     days, end, day, measure: search.measure === "messages" ? "messages" : "viewers",

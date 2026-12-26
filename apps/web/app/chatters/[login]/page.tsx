@@ -153,7 +153,7 @@ export default async function ChatterPage({ params }: { params: Promise<{ login:
             {profile.membershipTotals.length === 0 ? <EmptyState title="No membership totals" description="No retained membership signals are connected to this chatter." /> : (
               <div className="table-scroll" role="region" aria-label="Chat presence totals by channel" tabIndex={0}>
                 <table className="table">
-                  <thead><tr><th scope="col">Channel</th><th scope="col">Appearances</th><th scope="col">Matched hours</th><th scope="col">Estimated hours</th></tr></thead>
+                  <thead><tr><th scope="col">Channel</th><th className="number-cell" scope="col">Appearances</th><th className="number-cell" scope="col">Matched hours</th><th className="number-cell" scope="col">Estimated hours</th></tr></thead>
                   <tbody>{profile.membershipTotals.map(row => <tr key={row.broadcasterUserId}>
                     <td>{row.broadcasterLogin == null ? "Unknown channel" : <Link prefetch={false} href={`/channels/${row.broadcasterLogin}`}>{row.broadcasterDisplayName ?? row.broadcasterLogin}</Link>}</td>
                     <td className="number-cell">{formatCount(row.appearances)}</td>
@@ -172,7 +172,7 @@ export default async function ChatterPage({ params }: { params: Promise<{ login:
             ) : (
               <div className="table-scroll" role="region" aria-label="Chatter presence and membership evidence" tabIndex={0}>
                 <table className="table">
-                  <thead><tr><th scope="col">Time</th><th scope="col">Channel</th><th scope="col">Stream</th><th scope="col">Signal</th><th scope="col">Confidence</th></tr></thead>
+                  <thead><tr><th scope="col">Time</th><th scope="col">Channel</th><th scope="col">Stream</th><th scope="col">Signal</th><th className="number-cell" scope="col">Confidence</th></tr></thead>
                   <tbody>
                     {profile.presenceObservations.slice(0, 80).map((observation) => (
                       <tr key={observation.id}>

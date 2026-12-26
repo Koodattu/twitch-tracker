@@ -1,3 +1,5 @@
+import { finnishTimeZone } from "@twitch-tracker/shared";
+
 const countFormatter = new Intl.NumberFormat("en-GB");
 const dateTimeFormatter = new Intl.DateTimeFormat("en-GB", {
   day: "numeric",
@@ -5,13 +7,12 @@ const dateTimeFormatter = new Intl.DateTimeFormat("en-GB", {
   year: "numeric",
   hour: "2-digit",
   minute: "2-digit",
-  timeZone: "UTC",
-  timeZoneName: "short"
+  timeZone: finnishTimeZone
 });
 
 const dayFormatter = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 
-/** Formats a UTC calendar day such as 2026-12-26. */
+/** Formats a calendar day such as 2026-12-26. */
 export function formatDay(day: string) {
   return dayFormatter.format(new Date(day));
 }

@@ -1,9 +1,10 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { recentObservationMinutes } from "@twitch-tracker/shared";
 import { formatDateTime, formatDuration, formatRelativeTime } from "../../format";
 import { Avatar, EmptyState } from "../../ui";
 import { StreamStatusBadge } from "../../stream-status-badge";
-import { getStreamStatus, recentObservationMinutes } from "../../stream-status";
+import { getStreamStatus } from "../../stream-status";
 import { RetryButton } from "../../retry-button";
 import { getStreamSession } from "./stream-data";
 import { StreamNavigation } from "./stream-navigation";

@@ -16,8 +16,11 @@ export type ChannelSession = {
   startedAt: string;
   endedAt: string | null;
   lastSeenLiveAt: string;
+  viewerCountAvg: number | null;
+  viewerCountMax: number | null;
 };
 
+/** One Finnish calendar day. */
 export type ChannelDay = {
   day: string;
   streamCount: number;
@@ -53,6 +56,13 @@ export type ChannelCategory = {
   name: string;
   liveSeconds: number;
   viewerCountAvg: number | null;
+};
+
+export type ChannelSuggestion = {
+  login: string;
+  displayName: string | null;
+  profileImageUrl: string | null;
+  isLive: boolean;
 };
 
 export type ChannelObservation = StreamObservation & { twitchStreamId: string };

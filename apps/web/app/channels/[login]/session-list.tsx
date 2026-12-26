@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ChannelSession } from "@twitch-tracker/shared";
-import { formatDateTime, formatDuration, formatRelativeTime } from "../../format";
+import { formatCount, formatDateTime, formatDuration, formatRelativeTime } from "../../format";
 import { StreamStatusBadge } from "../../stream-status-badge";
 import { channelStreamHref } from "../../channel-return";
 import { CategoryArt } from "./category-art";
@@ -16,6 +16,10 @@ export function ChannelSessionList({ sessions, returnTo }: { sessions: ChannelSe
         <span className="muted">{session.latestCategoryName ?? "Category unavailable"}</span>
       </div>
       <time dateTime={session.startedAt}>{formatDateTime(session.startedAt)}</time>
+      <div className="channel-session-viewers">
+        <span><strong>{formatCount(session.viewerCountAvg)}</strong> avg viewers</span>
+        <span><strong>{formatCount(session.viewerCountMax)}</strong> peak</span>
+      </div>
       <div className="channel-session-length"><strong>{formatDuration(duration)}</strong>
         {session.endedAt == null ? <span title={`Last seen live ${formatRelativeTime(session.lastSeenLiveAt, now)}`}><StreamStatusBadge stream={session} now={now} /></span> : null}</div>
     </li>;

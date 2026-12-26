@@ -31,7 +31,7 @@ export function CommunityBuild({ initialStatus }: { initialStatus: CommunityBuil
     finally { setSending(false); }
   };
   return <section className="panel">
-    <div className="panel-header"><div className="panel-heading"><h2>Community map</h2><p>Rebuilt nightly at 03:00 UTC. An on-demand build uses the last 30 completed UTC days.</p></div>
+    <div className="panel-header"><div className="panel-heading"><h2>Community map</h2><p>Rebuilt every night. A build uses the last 30 completed days in UTC.</p></div>
       <button className="button" onClick={() => { void build(); }} disabled={sending || status.status === "queued" || status.status === "building"}>
         {sending || status.status === "queued" ? "Build queued" : status.status === "building" ? "Building…" : "Build now"}</button></div>
     <p role="status">{formatStatus(status.status)} · Last successful build: {formatDateTime(status.lastSuccessAt)}</p>

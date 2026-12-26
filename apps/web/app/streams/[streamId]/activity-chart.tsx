@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import type { StreamChartPoint, StreamOverview } from "@twitch-tracker/shared";
+import { finnishTimeZone, type StreamChartPoint, type StreamOverview } from "@twitch-tracker/shared";
 import { formatCount, formatDateTime } from "../../format";
 import { EmptyState } from "../../ui";
 import { readStreamView, streamIntervalQuery, streamViewQuery, type StreamView } from "./stream-view";
@@ -115,7 +115,7 @@ export function StreamActivityChart({ activity, streamId }: { activity: StreamOv
   ];
   return <>
     <section className="panel">
-      <div className="panel-header"><div className="panel-heading"><h2>Activity over time</h2><p>{activity.intervalMinutes}-minute intervals, UTC</p></div>
+      <div className="panel-header"><div className="panel-heading"><h2>Activity over time</h2><p>{activity.intervalMinutes}-minute intervals, Finnish time</p></div>
         {highlights.length === 0 || !hasData ? null : <div className="stream-highlights" role="group" aria-label="Jump to a highlight">{highlights.map((highlight) => <button className="stream-highlight" type="button" key={highlight.label} onClick={() => focusTime(highlight.time)} title={formatDateTime(highlight.time)}>
           {highlight.label} <strong>{highlight.value}</strong>
         </button>)}</div>}
@@ -180,9 +180,9 @@ export function StreamActivityChart({ activity, streamId }: { activity: StreamOv
         <figcaption className="data-note padded">The dashed line shows peak viewers. Gaps mark missing observations. Chat counts include captured activity only and can take a few minutes to update.</figcaption>
       </figure>}
       {points.length === 0 ? null : <details className="stream-interval-figures" onToggle={event => setShowFigures(event.currentTarget.open)}><summary>Interval figures · {points.length} intervals</summary>
-        <p className="data-note">Same values and UTC intervals as the chart. A dash means no observation. Active chatters are the maximum distinct speakers in an original activity interval, not unique people across the session. Open a time to inspect its events.</p>
+        <p className="data-note">A dash means no observation. Active chatters are the maximum distinct speakers in an original activity interval, not unique people across the session. Open a time to inspect its events.</p>
         {showFigures ? <div className="table-scroll" role="region" aria-label="Stream interval figures" tabIndex={0}><table className="table table-compact">
-          <thead><tr><th scope="col">Interval start (UTC)</th><th scope="col">Avg / peak viewers</th><th scope="col">Messages / min</th><th scope="col">Peak active chatters</th><th scope="col">Observations</th></tr></thead>
+          <thead><tr><th scope="col">Interval start</th><th className="number-cell" scope="col">Avg / peak viewers</th><th className="number-cell" scope="col">Messages / min</th><th className="number-cell" scope="col">Peak active chatters</th><th scope="col">Observations</th></tr></thead>
           <tbody>{points.map((point) => <tr key={point.time}><th scope="row"><Link href={eventsHref(point)} prefetch={false}>{formatDateTime(point.time)}</Link></th><td className="number-cell">{formatCount(point.viewers)} / {formatCount(point.viewerPeak)}</td><td className="number-cell">{formatCount(point.messagesPerMinute)}</td><td className="number-cell">{formatCount(point.activeChatters)}</td><td>{point.interrupted ? "Gap or partial interval" : "Recorded"}</td></tr>)}</tbody>
         </table></div> : null}
       </details>}
@@ -191,7 +191,7 @@ export function StreamActivityChart({ activity, streamId }: { activity: StreamOv
 }
 
 function axisTime(value: string | undefined) {
-  return value == null ? "—" : new Date(value).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
+  return value == null ? "—" : new Date(value).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: finnishTimeZone });
 }
 
 function axisCount(value: number) {

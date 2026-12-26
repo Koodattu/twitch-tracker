@@ -1,8 +1,4 @@
-import type { LiveStreamSummary } from "@twitch-tracker/shared";
-
-// Known Finnish-tagged channels are scanned every 15 minutes by default.
-// Two scan intervals allow for a missed observation without claiming an ending.
-export const recentObservationMinutes = 30;
+import { recentObservationMinutes, type LiveStreamSummary } from "@twitch-tracker/shared";
 
 export function isRecentObservation(value: string | null | undefined, now: Date) {
   if (value == null) return false;

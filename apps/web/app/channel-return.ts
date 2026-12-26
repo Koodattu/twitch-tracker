@@ -1,7 +1,8 @@
+import { finnishDay } from "@twitch-tracker/shared";
 import { channelSearchParams, channelViewQuery, readChannelView } from "./channels/[login]/channel-view";
 
 /** Only known channel views and their bounded, canonical filters may be return destinations. */
-export function readChannelReturn(value: unknown, today = new Date().toISOString().slice(0, 10)) {
+export function readChannelReturn(value: unknown, today = finnishDay()) {
   if (typeof value !== "string" || value.length > 500 || !value.startsWith("/channels/")) return null;
   const url = new URL(value, "https://tracker.invalid");
   const match = /^\/channels\/([a-z0-9_]{1,25})(\/streams)?$/i.exec(url.pathname);

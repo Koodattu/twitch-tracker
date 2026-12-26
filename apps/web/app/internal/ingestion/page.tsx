@@ -57,7 +57,7 @@ export default async function IngestionPage() {
           <section className="panel">
             <div className="panel-header"><div className="panel-heading"><h2>EventSub subscriptions</h2><p>Requested and current subscription states</p></div></div>
             {status.eventSubSubscriptions.length === 0 ? <EmptyState title="No EventSub state" description="No subscription state has been recorded." /> : (
-              <div className="table-scroll" role="region" aria-label="EventSub subscription states" tabIndex={0}><table className="table table-compact"><thead><tr><th scope="col">Desired</th><th scope="col">Status</th><th scope="col">Count</th></tr></thead><tbody>
+              <div className="table-scroll" role="region" aria-label="EventSub subscription states" tabIndex={0}><table className="table table-compact"><thead><tr><th scope="col">Desired</th><th scope="col">Status</th><th className="number-cell" scope="col">Count</th></tr></thead><tbody>
                 {status.eventSubSubscriptions.map((subscription) => <tr key={`${subscription.desired}:${subscription.status}`}><td><StatusPill tone={subscription.desired ? "accent" : "neutral"}>{subscription.desired ? "Yes" : "No"}</StatusPill></td><td><StatusPill tone={subscription.status === "enabled" ? "success" : "neutral"}>{formatStatus(subscription.status)}</StatusPill></td><td className="number-cell">{formatCount(subscription.count)}</td></tr>)}
               </tbody></table></div>
             )}

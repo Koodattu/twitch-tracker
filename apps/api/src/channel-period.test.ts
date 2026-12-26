@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { summarizeChannelPeriod } from "./channel-period.js";
 
-const at = (value: string) => new Date(`2026-09-${value}Z`);
+// Finnish summer time.
+const at = (value: string) => new Date(`2026-09-${value}+03:00`);
 const session = (id: string, start: string, end: string) => ({ twitchStreamId: id, startedAt: at(start), endedAt: at(end), lastSeenLiveAt: at(end) });
 const sample = (id: string, time: string, viewers: number | null, categoryId: string | null = "game", categoryName: string | null = "Game") => ({
   twitchStreamId: id, observedAt: at(time), viewerCount: viewers, categoryId, categoryName
@@ -41,6 +42,16 @@ describe("Channel overview period", () => {
       samples: [sample("one", "01T23:58:00", 10)]
     });
     expect(midnight.daily.map((day) => [day.streamCount, day.liveSeconds, day.viewerCountAvg])).toEqual([[1, 120, 10], [0, 120, 10]]);
+  });
+
+  it("keeps a stream on one day through the 25-hour day when the clocks go back", () => {
+    const start = new Date("2026-10-25T00:00:00+03:00"), end = new Date("2026-10-26T00:00:00+02:00");
+    const result = period({
+      from: start, to: new Date("2026-10-27T00:00:00+02:00"), maxGapSeconds: 100_000,
+      sessions: [{ twitchStreamId: "one", startedAt: start, endedAt: end, lastSeenLiveAt: end }],
+      samples: [{ ...sample("one", "01T00:00:00", 10), observedAt: start }]
+    });
+    expect(result.daily).toMatchObject([{ day: "2026-10-25", streamCount: 1, liveSeconds: 25 * 3600, viewerCountAvg: 10 }]);
   });
 
   it("caps observation gaps without bridging streams or projecting live sessions into the future", () => {
@@ -94,7 +105,7 @@ describe("Channel overview period", () => {
     expect(result.topCategories[0]!.liveSeconds / result.categorySeconds).toBe(0.2);
   });
 
-  it("bounds captured messages to the same UTC period and keeps empty history empty", () => {
+  it("bounds captured messages to the same Finnish days and keeps empty history empty", () => {
     expect(period().totals).toBeNull();
     expect(period().daily).toEqual([]);
     const result = period({ messages: [

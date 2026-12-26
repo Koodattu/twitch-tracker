@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { channelStreamHref, readChannelReturn } from "./channel-return";
-import { readStreamView, streamIntervalQuery, streamViewParams, streamViewQuery } from "./streams/[streamId]/stream-view";
+import { readStreamView, readTimeRange, streamIntervalQuery, streamViewParams, streamViewQuery } from "./streams/[streamId]/stream-view";
 
 const destination = "/channels/channel/streams?days=7&end=2026-09-30&measure=messages&day=2026-09-29&page=2";
 
@@ -12,9 +12,19 @@ describe("channel reporting return path", () => {
     const inspection = streamViewQuery({ ...view, at: "2026-09-29T10:00:00.000Z", series: ["viewers"] });
     const interval = streamIntervalQuery(readStreamView(inspection), "2026-09-29T10:00:00.000Z", 5);
     expect(interval.get("returnTo")).toBe(destination);
-    expect(interval.get("from")).toBe("2026-09-29T10:00:00.000");
+    expect(interval.get("from")).toBe("2026-09-29T13:00:00.000");
+    const range = readTimeRange(Object.fromEntries(interval));
+    expect([range.query.get("from"), range.query.get("to")]).toEqual(["2026-09-29T10:00:00.000Z", "2026-09-29T10:05:00.000Z"]);
     expect(streamViewParams(Object.fromEntries(interval)).get("returnTo")).toBe(destination);
     expect(readChannelReturn(destination)).toEqual({ href: destination, login: "channel", label: "Back to stream history" });
+  });
+  it("reads typed filter times as Finnish time and refuses impossible ranges", () => {
+    expect(readTimeRange({ from: "2026-12-26T00:30" })).toMatchObject({ invalid: false, filters: { from: "2026-12-26T00:30", to: "" } });
+    expect(readTimeRange({ from: "2026-12-26T00:30" }).query.get("from")).toBe("2026-12-25T22:30:00.000Z");
+    for (const search of [{ from: "2026-12-26" }, { from: "2026-02-31T10:00" }, { from: "2026-03-29T03:30" },
+      { from: "2026-12-26T10:00", to: "2026-12-26T10:00" }, { from: ["2026-12-26T10:00", "2026-12-26T11:00"] }]) {
+      expect(readTimeRange(search).invalid).toBe(true);
+    }
   });
   it("keeps normal deep links working and canonicalizes an overview return", () => {
     expect(readStreamView(new URLSearchParams()).returnTo).toBeUndefined();

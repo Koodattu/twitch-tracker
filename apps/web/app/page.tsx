@@ -1,4 +1,4 @@
-import type { LiveStreamSummary, RecentStreamSummary } from "@twitch-tracker/shared";
+import { recentObservationMinutes, type LiveStreamSummary, type RecentStreamSummary } from "@twitch-tracker/shared";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -7,7 +7,7 @@ import { formatCount, formatDuration, formatRelativeTime, getSizedThumbnailUrl }
 import { Avatar, EmptyState } from "./ui";
 import { StreamThumbnail } from "./stream-thumbnail";
 import { RetryButton } from "./retry-button";
-import { isRecentObservation, recentObservationMinutes, summarizeLiveCategories, summarizeLiveObservations, rankLiveStreams } from "./stream-status";
+import { isRecentObservation, summarizeLiveCategories, summarizeLiveObservations, rankLiveStreams } from "./stream-status";
 
 export const metadata: Metadata = { title: "Live streams" };
 

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import type { ChannelOverview } from "@twitch-tracker/shared";
+import { addDays, finnishDay, type ChannelOverview } from "@twitch-tracker/shared";
 import { getApiData, getPublicApiInit } from "../../api-client";
 import { formatCount, formatDateTime, formatDay, formatDuration, formatRelativeTime } from "../../format";
 import { DetailUnavailable } from "../../detail-ui";
@@ -15,11 +15,11 @@ import { ChannelSessionList } from "./session-list";
 export default async function ChannelPage({ params, searchParams }: { params: Promise<{ login: string }>; searchParams: Promise<ChannelSearch> }) {
   const { login } = await params;
   const now = new Date();
-  const today = now.toISOString().slice(0, 10);
+  const today = finnishDay(now);
   const view = readChannelView(await searchParams, today);
   const pathname = `/channels/${encodeURIComponent(login)}`;
   const toDay = view.end ?? today;
-  const fromDay = new Date(Date.parse(toDay) - (view.days - 1) * 86_400_000).toISOString().slice(0, 10);
+  const fromDay = addDays(toDay, 1 - view.days);
   const controls = <PeriodControls pathname={pathname} fromDay={fromDay} toDay={toDay} today={today} />;
   const overview = await getApiData<ChannelOverview>(`/api/channels/${encodeURIComponent(login)}/overview?${new URLSearchParams({ days: String(view.days), end: toDay })}`, { ...await getPublicApiInit(), cache: "no-store" });
   if (overview == null) return <div className="channel-overview">{controls}<section className="panel"><DetailUnavailable /></section></div>;
@@ -71,6 +71,6 @@ export default async function ChannelPage({ params, searchParams }: { params: Pr
       {overview.recentSessions.length === 0 ? <EmptyState title="No streams recorded yet" description="Recent streams will appear here when this channel goes live." />
         : <ChannelSessionList sessions={overview.recentSessions.slice(0, 5)} returnTo={returnTo} />}
     </section>
-    <details className="channel-methodology"><summary>About these numbers</summary><p>Stream time is split across UTC days and limited to this period. Audience averages are weighted by observed time; observations are carried forward for up to {formatDuration(overview.observationGapSeconds)}, with longer gaps left uncounted. Category shares use only airtime with a known category. Missing data is shown as a dash, not zero.</p><p>Audience observed for {formatDuration(overview.viewerSeconds)}. Categories observed for {formatDuration(overview.categorySeconds)}. Chat totals can take a few minutes to update, only include captured activity and can include Shared Chat. Loaded {formatDateTime(overview.asOf)}.</p></details>
+    <details className="channel-methodology"><summary>About these numbers</summary><p>Days follow Finnish time. A stream that runs past midnight counts toward both days. Audience averages are weighted by observed time; observations are carried forward for up to {formatDuration(overview.observationGapSeconds)}, with longer gaps left uncounted. Category shares use only airtime with a known category. Missing data is shown as a dash, not zero.</p><p>Audience observed for {formatDuration(overview.viewerSeconds)}. Categories observed for {formatDuration(overview.categorySeconds)}. Chat totals can take a few minutes to update, only include captured activity and can include Shared Chat. Loaded {formatDateTime(overview.asOf)}.</p></details>
   </div>;
 }

@@ -1,3 +1,4 @@
+import { finnishLocalTime, parseFinnishTime } from "@twitch-tracker/shared";
 import { readChannelReturn } from "../../channel-return";
 
 export const streamSeries = ["viewers", "messagesPerMinute", "activeChatters"] as const;
@@ -40,22 +41,21 @@ export function streamViewParams(search: Record<string, string | string[] | unde
 
 export function streamIntervalQuery(view: StreamView, time: string, minutes: number) {
   const query = streamViewQuery({ ...view, at: new Date(time).toISOString() });
-  query.set("from", new Date(time).toISOString().slice(0, -1));
-  query.set("to", new Date(Date.parse(time) + minutes * 60_000).toISOString().slice(0, -1));
+  query.set("from", finnishLocalTime(new Date(time)));
+  query.set("to", finnishLocalTime(new Date(Date.parse(time) + minutes * 60_000)));
   return query;
 }
 
-export function readEventRange(search: Record<string, string | string[] | undefined>) {
+/** Reads the from and to filters, written in Finnish time. */
+export function readTimeRange(search: Record<string, string | string[] | undefined>) {
   const filters = { from: typeof search.from === "string" ? search.from : "", to: typeof search.to === "string" ? search.to : "" };
   const query = new URLSearchParams();
   let invalid = Array.isArray(search.from) || Array.isArray(search.to);
   for (const key of ["from", "to"] as const) {
     const value = filters[key];
     if (value === "") continue;
-    const date = new Date(`${value}Z`);
-    const canonical = value.length === 16 ? `${value}:00.000` : value.length === 19 ? `${value}.000` : value.padEnd(23, "0");
-    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?$/.test(value)
-      || !Number.isFinite(date.getTime()) || date.toISOString() !== `${canonical}Z`) invalid = true;
+    const date = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?$/.test(value) ? parseFinnishTime(value) : null;
+    if (date == null) invalid = true;
     else query.set(key, date.toISOString());
   }
   if (query.has("from") && query.has("to") && query.get("from")! >= query.get("to")!) invalid = true;

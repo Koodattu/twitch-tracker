@@ -1,7 +1,7 @@
-import { channelDailyStats, channelActivityHistory as streamActivityBuckets, streamSessions, streamSnapshotHistory as streamSnapshots, type DbClient } from "@twitch-tracker/db";
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { channelActivityHistory as streamActivityBuckets, streamSessions, streamSnapshotHistory as streamSnapshots, type DbClient } from "@twitch-tracker/db";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import { earliestChannelPeriodEnd, isChannelDay } from "@twitch-tracker/shared";
+import { addDays, earliestChannelPeriodEnd, finnishDay, finnishDayStart, finnishTimeZone, isChannelDay } from "@twitch-tracker/shared";
 import { detailPage, detailPageNumberSchema, detailPageSize, viewerObservationFields } from "./detail-records.js";
 import { summarizeChannelPeriod } from "./channel-period.js";
 
@@ -19,27 +19,35 @@ const sessionFields = {
   latestCategoryName: streamSessions.latestCategoryName, latestCategoryId: streamSessions.latestCategoryId, startedAt: streamSessions.startedAt,
   endedAt: streamSessions.endedAt, lastSeenLiveAt: streamSessions.lastSeenLiveAt
 };
-const dailyFields = {
-  day: channelDailyStats.day, streamCount: channelDailyStats.streamCount, liveSeconds: channelDailyStats.liveSeconds,
-  viewerCountMax: channelDailyStats.viewerCountMax, viewerCountAvg: channelDailyStats.viewerCountAvg,
-  messageCount: channelDailyStats.messageCount
-};
 
-export async function getChannelOverview(db: DbClient, broadcasterId: string, maxGapSeconds = 360, period: { days: number; end?: string | undefined } = { days: 30 }) {
-  const now = new Date();
-  const toDay = period.end ?? now.toISOString().slice(0, 10);
-  const fromDay = new Date(Date.parse(toDay) - (period.days - 1) * 86_400_000).toISOString().slice(0, 10);
-  const from = new Date(fromDay);
-  const to = new Date(Math.min(now.getTime(), Date.parse(toDay) + 86_400_000));
+async function withViewers<T extends { twitchStreamId: string }>(db: DbClient, sessions: T[]) {
+  const ids = sessions.map((session) => session.twitchStreamId);
+  const viewers = ids.length === 0 ? [] : (await db.execute<{ id: string; viewerCountAvg: number | null; viewerCountMax: number | null }>(sql`
+    select s.twitch_stream_id as id, v.* from stream_sessions s cross join lateral (
+      select round(sum(viewer_count_avg::numeric * bucket_minutes)
+          / nullif(sum(bucket_minutes) filter (where viewer_count_avg is not null), 0))::int as "viewerCountAvg",
+        max(viewer_count_max) as "viewerCountMax"
+      from stream_activity_history a where a.twitch_stream_id = s.storage_key
+    ) v where ${inArray(sql`s.twitch_stream_id`, ids)}
+  `)).rows;
+  const byId = new Map(viewers.map(({ id, ...counts }) => [id, counts]));
+  return sessions.map((session) => ({ ...session, viewerCountAvg: null, viewerCountMax: null, ...byId.get(session.twitchStreamId) }));
+}
+
+async function readChannelPeriod(db: DbClient, broadcasterId: string, maxGapSeconds: number, from: Date, to: Date) {
   const sampleStart = new Date(from.getTime() - maxGapSeconds * 1000);
-  const [daily, recentSessions, liveSessions, periodSessions, samples] = await Promise.all([
-    db.select(dailyFields).from(channelDailyStats)
-      .where(and(eq(channelDailyStats.broadcasterUserId, broadcasterId), gte(channelDailyStats.day, fromDay), lte(channelDailyStats.day, toDay)))
-      .orderBy(channelDailyStats.day),
-    db.select(sessionFields).from(streamSessions).where(eq(streamSessions.broadcasterUserId, broadcasterId))
-      .orderBy(desc(streamSessions.startedAt), desc(streamSessions.twitchStreamId)).limit(6),
-    db.select(sessionFields).from(streamSessions).where(and(eq(streamSessions.broadcasterUserId, broadcasterId), isNull(streamSessions.endedAt)))
-      .orderBy(desc(streamSessions.startedAt), desc(streamSessions.twitchStreamId)).limit(1),
+  const [messages, periodSessions, samples] = await Promise.all([
+    // Chat can trail a session's last sighting, so look a day further back for its intervals.
+    db.execute<{ day: string; messageCount: number }>(sql`
+      select to_char(a.bucket_start at time zone ${finnishTimeZone}, 'YYYY-MM-DD') as day, sum(a.message_count)::int as "messageCount"
+      from stream_sessions s cross join lateral (
+        select bucket_start, message_count from stream_activity_history
+        where twitch_stream_id = s.storage_key and bucket_start >= ${from} and bucket_start < ${to} offset 0
+      ) a
+      where s.broadcaster_user_id = ${broadcasterId} and s.started_at < ${to}
+        and coalesce(s.ended_at, s.last_seen_live_at) >= ${new Date(from.getTime() - 86_400_000)}
+      group by day having sum(a.message_count) > 0
+    `),
     db.select(sessionFields).from(streamSessions).where(and(eq(streamSessions.broadcasterUserId, broadcasterId),
       lt(streamSessions.startedAt, to), gte(sql`coalesce(${streamSessions.endedAt}, ${streamSessions.lastSeenLiveAt})`, from))),
     db.select({ twitchStreamId: streamSnapshots.twitchStreamId, observedAt: streamSnapshots.observedAt,
@@ -66,24 +74,56 @@ export async function getChannelOverview(db: DbClient, broadcasterId: string, ma
     const category = categories.get(sample.twitchStreamId);
     return { ...sample, categoryId: category?.categoryId ?? null, categoryName: category?.categoryName ?? null };
   });
-  return {
-    fromDay, toDay, asOf: now.toISOString(), recentSessions, liveSession: liveSessions[0] ?? null,
-    ...summarizeChannelPeriod({ from, to, maxGapSeconds, sessions: periodSessions, samples: resolvedSamples, messages: daily })
-  };
+  return summarizeChannelPeriod({ from, to, maxGapSeconds, sessions: periodSessions, samples: resolvedSamples, messages: messages.rows });
 }
 
-export async function getChannelDetail(db: DbClient, broadcasterId: string, kind: "sessions" | "daily" | "observations" | "buckets", page: number, day?: string) {
+export async function getChannelOverview(db: DbClient, broadcasterId: string, maxGapSeconds = 360, period: { days: number; end?: string | undefined } = { days: 30 }) {
+  const now = new Date();
+  const toDay = period.end ?? finnishDay(now);
+  const fromDay = addDays(toDay, 1 - period.days);
+  const to = new Date(Math.min(now.getTime(), finnishDayStart(addDays(toDay, 1)).getTime()));
+  const [recentSessions, liveSessions, summary] = await Promise.all([
+    db.select(sessionFields).from(streamSessions).where(eq(streamSessions.broadcasterUserId, broadcasterId))
+      .orderBy(desc(streamSessions.startedAt), desc(streamSessions.twitchStreamId)).limit(6).then((rows) => withViewers(db, rows)),
+    db.select(sessionFields).from(streamSessions).where(and(eq(streamSessions.broadcasterUserId, broadcasterId), isNull(streamSessions.endedAt)))
+      .orderBy(desc(streamSessions.startedAt), desc(streamSessions.twitchStreamId)).limit(1).then((rows) => withViewers(db, rows)),
+    readChannelPeriod(db, broadcasterId, maxGapSeconds, finnishDayStart(fromDay), to)
+  ]);
+  return { fromDay, toDay, asOf: now.toISOString(), recentSessions, liveSession: liveSessions[0] ?? null, ...summary };
+}
+
+/** Days with a stream, newest first, with the same figures as the channel chart. */
+async function getChannelDays(db: DbClient, broadcasterId: string, maxGapSeconds: number, page: number) {
+  const { rows } = await db.execute<{ day: string }>(sql`
+    select distinct to_char(d, 'YYYY-MM-DD') as day from stream_sessions s cross join lateral generate_series(
+      date_trunc('day', s.started_at at time zone ${finnishTimeZone}),
+      -- A stream ending exactly at midnight is not active on the next day.
+      greatest(s.started_at, coalesce(s.ended_at, s.last_seen_live_at) - interval '1 microsecond') at time zone ${finnishTimeZone},
+      interval '1 day') d
+    where s.broadcaster_user_id = ${broadcasterId}
+    order by day desc limit ${detailPageSize + 1} offset ${(page - 1) * detailPageSize}
+  `);
+  const { items, ...position } = detailPage(rows.map((row) => row.day), page);
+  if (items.length === 0) return { items: [], ...position };
+  const to = new Date(Math.min(Date.now(), finnishDayStart(addDays(items[0]!, 1)).getTime()));
+  const { daily } = await readChannelPeriod(db, broadcasterId, maxGapSeconds, finnishDayStart(items.at(-1)!), to);
+  return { items: daily.filter((record) => items.includes(record.day)).reverse(), ...position };
+}
+
+export async function getChannelDetail(db: DbClient, broadcasterId: string, kind: "sessions" | "daily" | "observations" | "buckets", maxGapSeconds: number, page: number, day?: string) {
   const limit = detailPageSize + 1;
   const offset = (page - 1) * detailPageSize;
   switch (kind) {
-    case "sessions": return detailPage(await db.select(sessionFields).from(streamSessions)
-      .where(and(eq(streamSessions.broadcasterUserId, broadcasterId), day == null ? undefined : and(
-        lt(streamSessions.startedAt, new Date(Date.parse(day) + 86_400_000)),
-        or(gte(streamSessions.startedAt, new Date(day)), gt(sql`coalesce(${streamSessions.endedAt}, ${streamSessions.lastSeenLiveAt})`, new Date(day)))
-      )))
-      .orderBy(desc(streamSessions.startedAt), desc(streamSessions.twitchStreamId)).limit(limit).offset(offset), page);
-    case "daily": return detailPage(await db.select(dailyFields).from(channelDailyStats)
-      .where(eq(channelDailyStats.broadcasterUserId, broadcasterId)).orderBy(desc(channelDailyStats.day)).limit(limit).offset(offset), page);
+    case "sessions": {
+      const sessions = detailPage(await db.select(sessionFields).from(streamSessions)
+        .where(and(eq(streamSessions.broadcasterUserId, broadcasterId), day == null ? undefined : and(
+          lt(streamSessions.startedAt, finnishDayStart(addDays(day, 1))),
+          or(gte(streamSessions.startedAt, finnishDayStart(day)), gt(sql`coalesce(${streamSessions.endedAt}, ${streamSessions.lastSeenLiveAt})`, finnishDayStart(day)))
+        )))
+        .orderBy(desc(streamSessions.startedAt), desc(streamSessions.twitchStreamId)).limit(limit).offset(offset), page);
+      return { ...sessions, items: await withViewers(db, sessions.items) };
+    }
+    case "daily": return getChannelDays(db, broadcasterId, maxGapSeconds, page);
     case "observations": return detailPage(await db.select({ ...viewerObservationFields, twitchStreamId: streamSnapshots.twitchStreamId })
       .from(streamSnapshots).where(eq(streamSnapshots.broadcasterUserId, broadcasterId))
       .orderBy(desc(streamSnapshots.observedAt), desc(streamSnapshots.id)).limit(limit).offset(offset), page);

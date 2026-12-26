@@ -5,10 +5,13 @@ export type * from "./community-map.js";
 export const communityMapRecipe = "finnish-presence-v5";
 export const channelPeriodDays = [7, 30, 90] as const;
 export type ChannelPeriodDays = typeof channelPeriodDays[number];
+// Known Finnish-tagged channels are scanned every 15 minutes by default.
+// Two scan intervals allow for a missed observation without claiming an ending.
+export const recentObservationMinutes = 30;
 export const earliestChannelPeriodEnd = "2011-01-01";
 
-/** Whole UTC dates; the preceding year supports periods ending in early 2011. */
-export function isChannelDay(value: unknown, today = new Date().toISOString().slice(0, 10)): value is string {
+/** Whole Finnish dates; the preceding year supports periods ending in early 2011. */
+export function isChannelDay(value: unknown, today = finnishDay()): value is string {
   return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)
     && value >= "2010-10-04" && value <= today
     && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
@@ -107,3 +110,46 @@ export type InternalIngestionStatus = {
     count: number;
   }>;
 };
+
+export const finnishTimeZone = "Europe/Helsinki";
+
+// The Swedish locale writes dates as YYYY-MM-DD.
+const localFormatter = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: finnishTimeZone, year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3
+});
+
+/** Finnish wall-clock time such as 2026-12-26T21:05:00.000. */
+export function finnishLocalTime(date: Date) {
+  return localFormatter.format(date).replace(" ", "T").replace(",", ".");
+}
+
+/** The Finnish calendar day of an instant, such as 2026-12-26. */
+export function finnishDay(date = new Date()) {
+  return finnishLocalTime(date).slice(0, 10);
+}
+
+export function addDays(day: string, days: number) {
+  return new Date(Date.parse(day) + days * 86_400_000).toISOString().slice(0, 10);
+}
+
+/**
+ * The instant of a Finnish wall-clock time such as 2026-12-26T21:05, or null for
+ * times that do not exist, such as the hour the clocks skip in spring. A time
+ * that occurs twice in autumn means the first occurrence.
+ */
+export function parseFinnishTime(local: string) {
+  const time = Date.parse(`${local}Z`);
+  if (!Number.isFinite(time)) return null;
+  // Finland is two hours ahead of UTC in winter and three in summer.
+  for (const offset of [3, 2]) {
+    const date = new Date(time - offset * 3_600_000);
+    if (finnishLocalTime(date).startsWith(local)) return date;
+  }
+  return null;
+}
+
+/** The first instant of a Finnish calendar day. Clocks never change at midnight. */
+export function finnishDayStart(day: string) {
+  return parseFinnishTime(`${day}T00:00:00`)!;
+}
