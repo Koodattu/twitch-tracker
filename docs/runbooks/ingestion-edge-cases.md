@@ -83,6 +83,14 @@ midnight for daily statistics. Replacing a full aggregate with only the portion
 after a moving cutoff would progressively undercount messages, active chatters,
 membership events, viewer samples, and daily streams.
 
+Routine runs recompute only the last two hours of buckets. The full
+`AGGREGATION_LOOKBACK_HOURS` window and the daily statistics are recomputed on
+startup and then hourly, so records that arrive more than two hours late, and
+tables that hold daily statistics, can be up to an hour behind.
+
+Public channel pages group by Finnish calendar day and read the buckets
+directly. The daily statistics tables remain grouped by UTC day.
+
 The aggregation loop runs `aggregation-boundary-repair-v1` once to rebuild
 historical aggregates from retained normalized observations, including every
 stored bucket resolution. It reuses the normal rollup queries and records

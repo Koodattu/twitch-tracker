@@ -63,9 +63,10 @@ export async function readCommunityInput(db: DbClient, claim: CommunityBuildClai
     `);
     const { members, ...diagnostics } = result.rows[0]!;
     if (members.length > maxCommunityMemberships) throw new Error("Community membership budget exceeded");
-    // The 30-day presence query measured 113 seconds in production. Allow
-    // the 60-day scan more headroom within the ten-minute build budget.
-    await tx.execute(sql`set local statement_timeout = '300s'`);
+    // The 60-day scan takes about 300 seconds in production when little is cached.
+    // A timeout discards the whole build and repeats it, so allow headroom
+    // within the ten-minute build budget.
+    await tx.execute(sql`set local statement_timeout = '420s'`);
     const presence = await readCommunityPresence(tx, claim);
     const combined = new Map(members.map((row) => [`${row.chatterId}\0${row.channelId}`, { ...row, weight: 1 }]));
     for (const row of presence.members) {

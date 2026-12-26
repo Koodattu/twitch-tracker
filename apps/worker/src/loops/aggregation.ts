@@ -5,9 +5,15 @@ import { runWithIngestionRecord, startIntervalLoop } from "./common.js";
 import { packScheduledHistory } from "./history.js";
 
 const boundaryRepairJobType = "aggregation-boundary-repair-v1";
+// Charts only need recent intervals between runs. The configured lookback also
+// repairs late or missed records and recounts whole days, which reads far more
+// chat, so it runs hourly and on startup.
+const recentLookbackHours = 2;
+const fullRollupIntervalMs = 60 * 60_000;
 
 export const runAggregationLoop = (context: WorkerContext) => {
   let historyRepaired = false;
+  let lastFullRollupAt = -Infinity;
   return startIntervalLoop({
     name: "aggregation",
     intervalMs: context.config.AGGREGATION_INTERVAL_MS,
@@ -20,15 +26,21 @@ export const runAggregationLoop = (context: WorkerContext) => {
         await repairHistoricalBoundaries(context, bucketMinutes);
         historyRepaired = true;
       }
-      await rollupBuckets(context, bucketMinutes, lookbackHours);
-      await rollupDays(context, lookbackHours);
+      const startedAt = Date.now();
+      const full = startedAt - lastFullRollupAt >= fullRollupIntervalMs;
+      const runLookbackHours = full ? lookbackHours : Math.min(lookbackHours, recentLookbackHours);
+      await rollupBuckets(context, bucketMinutes, runLookbackHours);
+      if (full) {
+        await rollupDays(context, lookbackHours);
+        lastFullRollupAt = startedAt;
+      }
 
       return {
         bucketMinutes,
-        lookbackHours,
+        lookbackHours: runLookbackHours,
         // Both timers start together. Activity must wait until our own bucket writes release their locks.
         archivedActivity: await packScheduledHistory(context, "activity"),
-        rollupsExecuted: 8
+        rollupsExecuted: full ? 8 : 4
       };
     }
   });

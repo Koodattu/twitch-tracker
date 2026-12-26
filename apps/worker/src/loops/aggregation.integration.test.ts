@@ -5,9 +5,10 @@ import { sql } from "drizzle-orm";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { runAggregationLoop } from "./aggregation.js";
 
+const loop = vi.hoisted(() => ({ run: null as (() => Promise<unknown>) | null }));
 vi.mock("./common.js", async (importOriginal) => ({
   ...await importOriginal<typeof import("./common.js")>(),
-  startIntervalLoop: async (input: { run: () => Promise<unknown> }) => { await input.run(); }
+  startIntervalLoop: async (input: { run: () => Promise<unknown> }) => { loop.run = input.run; await input.run(); }
 }));
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
@@ -48,6 +49,37 @@ describe.skipIf(database == null)("Aggregation boundaries with PostgreSQL", () =
       ]);
       expect((await tx.execute(sql`select viewer_count_avg from channel_daily_stats`)).rows).toEqual([{ viewer_count_avg: 6 }]);
       await tx.execute(sql`update stream_history_control set enabled=false,after_stream=null`);
+    });
+  });
+
+  it("updates recent chat every run and recounts the full lookback hourly", async () => {
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`insert into ingestion_runs (job_type, status) values ('aggregation-boundary-repair-v1', 'succeeded')`);
+      await tx.execute(sql`insert into twitch_users (twitch_user_id, login) values ('channel', 'channel')`);
+      await tx.execute(sql`insert into stream_sessions (twitch_stream_id, broadcaster_user_id, started_at) values ('stream', 'channel', now() - interval '30 hours')`);
+      const chat = (id: number, hoursAgo: number) => tx.execute(sql`
+        insert into chat_messages (twitch_message_id, broadcaster_user_id, twitch_stream_id, received_at, sent_at)
+        values (encode_chat_message_id(${`00000000-0000-4000-8000-00000000000${id}`}), encode_external_key('channel'), encode_external_key('stream'),
+          now() - make_interval(hours => ${hoursAgo}), now() - make_interval(hours => ${hoursAgo}))`);
+      const counted = async () => (await tx.execute<{ n: number }>(sql`select coalesce(sum(message_count), 0)::int n from stream_activity_buckets`)).rows[0]!.n;
+      const now = Date.now();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+      try {
+        await chat(1, 24);
+        await runAggregationLoop({
+          config: loadConfig({ DATABASE_URL: testDatabaseUrl, SESSION_SECRET: "s".repeat(48), AGGREGATION_LOOKBACK_HOURS: "48" }),
+          db: tx as unknown as DbClient, rest: new DisabledHelixAdapter(), workerName: "test-worker", abortSignal: new AbortController().signal
+        });
+        expect(await counted()).toBe(1);
+        await chat(2, 1);
+        await chat(3, 20);
+        clock.mockReturnValue(now + 5 * 60_000);
+        expect(await loop.run!()).toMatchObject({ lookbackHours: 2 });
+        expect(await counted()).toBe(2);
+        clock.mockReturnValue(now + 60 * 60_000);
+        expect(await loop.run!()).toMatchObject({ lookbackHours: 48 });
+        expect(await counted()).toBe(3);
+      } finally { clock.mockRestore(); }
     });
   });
 
