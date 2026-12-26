@@ -1,14 +1,14 @@
 "use client";
 
-import { memo, startTransition, useCallback, useEffect, useMemo, useOptimistic, useRef, useState, type CSSProperties } from "react";
+import { memo, startTransition, useCallback, useEffect, useMemo, useOptimistic, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { useSearchParams } from "next/navigation";
 import { communityNodeRadius, type CommunityMap, type CommunityChatterActivity } from "@twitch-tracker/shared";
-import { formatCount, formatDateTime } from "../format";
+import { formatCount, formatDateTime, formatDay } from "../format";
 import { EmptyState } from "../ui";
 import { channelView, fitCommunityView, locateChannel, transformCamera, type MapView } from "./map-camera";
 import { layoutMapLabels, visibleMapLabels } from "./map-labels";
 import { summarizeCommunityCategories } from "./map-categories";
-import { channelName as name, communityColor as color, participants, connectionCounts, type MapNode } from "./map-data";
+import { channelName as name, communityColor as color, participants, connectionCounts, unpackCommunityMap, type MapNode, type PackedCommunityMap } from "./map-data";
 import { communityArea } from "./map-areas";
 import { ChannelDetails } from "./channel-details";
 import { ChatterLookup } from "./chatter-lookup";
@@ -99,7 +99,13 @@ const MapLabels = memo(function MapLabels({ map, nodes, matches, selected, view,
   })}</g>;
 });
 
-export function CommunityExplorer({ map, canLookupChatter = false }: { map: CommunityMap; canLookupChatter?: boolean }) {
+const subscribeToNothing = () => () => {};
+
+export function CommunityExplorer({ packed, canLookupChatter = false }: { packed: PackedCommunityMap; canLookupChatter?: boolean }) {
+  const map = useMemo(() => unpackCommunityMap(packed), [packed]);
+  // The drawing is several megabytes as HTML and does nothing without
+  // JavaScript, so the browser draws it from the data it already receives.
+  const inBrowser = useSyncExternalStore(subscribeToNothing, () => true, () => false);
   const params = useSearchParams();
   const [requested, showSelection] = useOptimistic(params.getAll("channel"));
   const byId = useMemo(() => new Map(map.graph.nodes.map((node) => [node.id, node])), [map]);
@@ -349,12 +355,14 @@ export function CommunityExplorer({ map, canLookupChatter = false }: { map: Comm
       {showAreas && <g className="community-areas" aria-hidden="true">{areas.map(area =>
         <circle key={area.id} cx={area.x} cy={area.y} r={area.radius} fill={color(area.id)} fillOpacity={0.045} stroke={color(area.id)} strokeOpacity={0.4} vectorEffect="non-scaling-stroke" />
       )}</g>}
-      {showConnections && <MapConnections map={visibleMap} selected={selected} dimmed={dimmed} />}
-      <g style={{ "--community-unit": `${view.size / mapSide}px` } as CSSProperties}>
-        <MapArtwork map={visibleMap} selected={selected} dimmed={dimmed} highlighted={highlighted} />
-      </g>
-      <MapLabels map={map} nodes={visibleMap.graph.nodes} matches={matches} selected={selected} view={view} highlighted={highlighted} areas={areas}
-        width={mapSize.width} height={mapSize.height} />
+      {inBrowser && <>
+        {showConnections && <MapConnections map={visibleMap} selected={selected} dimmed={dimmed} />}
+        <g style={{ "--community-unit": `${view.size / mapSide}px` } as CSSProperties}>
+          <MapArtwork map={visibleMap} selected={selected} dimmed={dimmed} highlighted={highlighted} />
+        </g>
+        <MapLabels map={map} nodes={visibleMap.graph.nodes} matches={matches} selected={selected} view={view} highlighted={highlighted} areas={areas}
+          width={mapSize.width} height={mapSize.height} />
+      </>}
     </svg>
 
     <div className="community-heading"><h1>Chat communities</h1>
@@ -441,7 +449,7 @@ export function CommunityExplorer({ map, canLookupChatter = false }: { map: Comm
 
     {requested.length > 0 && selectedNode == null && <div className="community-details community-glass" role="status"><p>The linked channel is unavailable in this map. Find another channel or use Fit map to reset.</p></div>}
     {selectedNode != null && <ChannelDetails key={selectedNode.id} node={selectedNode} connections={connections} sort={connectionSort} onSort={setConnectionSort}
-      period={`${map.windowStart.slice(0, 10)} to ${reportingEnd} UTC`}
+      period={`${formatDay(map.windowStart.slice(0, 10))} to ${formatDay(reportingEnd)}`}
       communitySize={communities.find(item => item.id === selectedNode.community)?.nodes.length ?? 0}
       categories={selectedNode.community == null ? null : categorySummaries.get(selectedNode.community) ?? null}
       onSelect={node => select(node, "connection")} onClose={() => navigate(null, view)} />}
@@ -458,7 +466,7 @@ export function CommunityExplorer({ map, canLookupChatter = false }: { map: Comm
       <div className="community-panel-heading"><h2 id="community-help-title">Reading the map</h2><button className="community-icon-button" aria-label="Close explanation" onClick={dismiss}>×</button></div>
       <p><strong>Each dot is a channel.</strong> Larger dots have more people observed in chat. Lines connect channels with shared people, and colors show detected communities.</p>
       <p>These are recorded chat communities, not all viewers or followers. Position is not geographic, and connections do not establish friendship or affiliation.</p>
-      <p>People qualify after 3 messages in a channel{map.coverage.presence != null ? ", or presence on at least two UTC dates at least six hours apart" : ""}. Channels need {thresholds.channelPeople} qualifying people; connections need {thresholds.sharedPeople} shared people. Each channel keeps its 10 strongest connections; a connection is shown when either endpoint keeps it.</p>
+      <p>People qualify after 3 messages in a channel{map.coverage.presence != null ? ", or presence on at least two dates at least six hours apart" : ""}. Channels need {thresholds.channelPeople} qualifying people; connections need {thresholds.sharedPeople} shared people. Each channel keeps its 10 strongest connections; a connection is shown when either endpoint keeps it.</p>
       <p>Channel names appear wherever they fit without overlapping. Zooming opens more space; off-screen channels do not limit the number of names. Selecting a channel prioritizes its connections without hiding other names.</p>
       <p>Optional category areas mark the central half of the largest locally connected core in each community, with at least four channels. Core channels must each connect to at least three others in the core; sparse channels and distant branches do not enlarge the circles. Communities without a core have no circle. These are visual guides, not exact membership boundaries. Area labels summarize recorded streaming categories for the channels used to draw each circle. A channel mainly streams a category when it accounts for at least 60% of its known category time. “Mostly” requires 60% of channels with category information to share that main category. Mixed categories can reflect variety streamers or different interests within a community; categories do not prove why people move between channels.</p>
       <p>The gray outer ring contains channels with no retained connections. They meet the {thresholds.channelPeople}-person threshold, but no other qualifying channel shares at least {thresholds.sharedPeople} qualifying people with them. Their position is only a way to keep them visible. Map options can hide them. Sparse channels have one or two retained connections and are hidden initially when denser groups exist; they still have a community. Search and chatter highlights can reveal hidden channels.</p>
@@ -468,8 +476,8 @@ export function CommunityExplorer({ map, canLookupChatter = false }: { map: Comm
         <p>Presence was recorded in {formatCount(map.coverage.presence.observedChannels)} channels; {formatCount(map.coverage.presence.presenceOnlyMemberships)} qualifying person–channel connections came from presence alone. Individual identities are never included in this map.</p>
         {map.coverage.presence.unresolvedEvents > 0 && <p>Some older presence observations could not be linked reliably to an account and were excluded.</p>}
       </>}
-      <dl><dt>Reporting window</dt><dd>{map.windowStart.slice(0, 10)} – {reportingEnd} (UTC)</dd><dt>Last built</dt><dd>{formatDateTime(map.generatedAt)} · nightly at 03:00 UTC</dd>
-        <dt>Qualifying observations</dt><dd>{formatDateTime(map.coverage.firstObservedAt)} – {formatDateTime(map.coverage.lastObservedAt)}</dd></dl>
+      <dl><dt>Reporting window</dt><dd>{formatDay(map.windowStart.slice(0, 10))} to {formatDay(reportingEnd)}</dd><dt>Last built</dt><dd>{formatDateTime(map.generatedAt)}, updated every night</dd>
+        <dt>Qualifying observations</dt><dd>{formatDateTime(map.coverage.firstObservedAt)} to {formatDateTime(map.coverage.lastObservedAt)}</dd></dl>
       {map.coverage.unknownSource > 0 && <p>Some historical messages could not be verified as original channel messages and were excluded.</p>}
       <p>Scroll or pinch to zoom. Drag to pan. With the map focused, use arrow keys to pan, + / − to zoom, Home to reset, or / to search. Escape closes panels.</p>
     </section>}

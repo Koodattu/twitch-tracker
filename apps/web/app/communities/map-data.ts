@@ -19,3 +19,20 @@ export function connectionCounts(map: CommunityMap) {
   }
   return counts;
 }
+
+/** Connections as [source index, target index, shared people, score], a quarter of their size as objects. */
+export type PackedCommunityMap = Omit<CommunityMap, "graph"> & {
+  nodes: MapNode[];
+  connections: Array<[source: number, target: number, shared: number, score: number]>;
+};
+
+export function packCommunityMap({ graph, ...map }: CommunityMap): PackedCommunityMap {
+  const indexes = new Map(graph.nodes.map((node, index) => [node.id, index]));
+  return { ...map, nodes: graph.nodes,
+    connections: graph.edges.map((edge) => [indexes.get(edge.source)!, indexes.get(edge.target)!, edge.shared, edge.score]) };
+}
+
+export function unpackCommunityMap({ nodes, connections, ...map }: PackedCommunityMap): CommunityMap {
+  return { ...map, graph: { nodes, edges: connections.map(([source, target, shared, score]) =>
+    ({ source: nodes[source]!.id, target: nodes[target]!.id, shared, score })) } };
+}

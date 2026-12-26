@@ -20,7 +20,9 @@ export async function getCommunityMap(db: DbClient): Promise<CommunityMap | null
       const user = visible.get(node.id)!;
       return { ...node, login: user.login, displayName: user.displayName, profileImageUrl: user.profileImageUrl };
     });
-    const edges = snapshot.graph.edges.filter((edge) => visible.has(edge.source) && visible.has(edge.target));
+    const edges = snapshot.graph.edges.filter((edge) => visible.has(edge.source) && visible.has(edge.target))
+      // Full precision makes up a fifth of the download and cannot be seen on the map.
+      .map((edge) => ({ ...edge, score: Math.round(edge.score * 1000) / 1000 }));
     return { recipe: snapshot.recipe, windowStart: snapshot.windowStart.toISOString(), windowEnd: snapshot.windowEnd.toISOString(),
       generatedAt: snapshot.generatedAt.toISOString(), coverage: snapshot.coverage, graph: { nodes, edges } };
   }, { isolationLevel: "repeatable read", accessMode: "read only" });
