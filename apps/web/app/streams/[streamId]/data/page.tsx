@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import type { StreamBucket, StreamDetailPage, StreamMembership, StreamObservation, StreamPresence } from "@twitch-tracker/shared";
 import { getApiData, getAuthenticatedApiInit, getPublicApiInit } from "../../../api-client";
-import { formatCount, formatDateTime, formatStatus } from "../../../format";
+import { formatCount, formatDateTime, formatEventType, formatStatus } from "../../../format";
 import { StatusPill } from "../../../ui";
 import { DetailTable, DetailUnavailable } from "../../../detail-ui";
 import { getDetailPageNumber, getStreamSession } from "../stream-data";
@@ -52,7 +52,7 @@ async function DataTable({ streamId, view, page, pathname, inspection }: { strea
     case "observations": return table(await getApiData<StreamDetailPage<StreamObservation>>(endpoint, init), ["Observed", "Viewers", "Category", "Title"], (item) =>
       <tr key={item.id}><td className="time-cell">{formatDateTime(item.observedAt)}</td><td className="number-cell">{formatCount(item.viewerCount)}</td><td>{item.categoryName ?? "Unknown"}</td><td className="message-cell">{item.title ?? "Untitled"}</td></tr>);
     case "buckets": return table(await getApiData<StreamDetailPage<StreamBucket>>(endpoint, init), ["Interval (UTC)", "Minutes", "Avg / peak viewers", "Messages", "Active chatters", "Joins / parts", "Events"], (item) =>
-      <tr key={`${item.bucketStart}:${item.bucketMinutes}`}><td className="time-cell">{formatDateTime(item.bucketStart)}</td><td className="number-cell">{item.bucketMinutes}</td><td className="number-cell">{formatCount(item.viewerCountAvg)} / {formatCount(item.viewerCountMax)}</td><td className="number-cell">{formatCount(item.messageCount)}</td><td className="number-cell">{formatCount(item.activeChatterCount)}</td><td className="number-cell">{formatCount(item.joinCount)} / {formatCount(item.partCount)}</td><td>{Object.entries(item.eventCounts).map(([name, count]) => `${formatStatus(name)}: ${formatCount(count)}`).join(", ") || "—"}</td></tr>);
+      <tr key={`${item.bucketStart}:${item.bucketMinutes}`}><td className="time-cell">{formatDateTime(item.bucketStart)}</td><td className="number-cell">{item.bucketMinutes}</td><td className="number-cell">{formatCount(item.viewerCountAvg)} / {formatCount(item.viewerCountMax)}</td><td className="number-cell">{formatCount(item.messageCount)}</td><td className="number-cell">{formatCount(item.activeChatterCount)}</td><td className="number-cell">{formatCount(item.joinCount)} / {formatCount(item.partCount)}</td><td>{Object.entries(item.eventCounts).map(([name, count]) => `${formatEventType(name)}: ${formatCount(count)}`).join(", ") || "—"}</td></tr>);
     case "membership": return table(await getApiData<StreamDetailPage<StreamMembership>>(endpoint, init), ["Time", "Chatter", "Event", "Source", "Confidence"], (item) =>
       <tr key={item.id}><td className="time-cell">{formatDateTime(item.eventAt ?? item.receivedAt)}</td><td>{item.chatterLogin == null ? "Unknown chatter" : <Link href={`/chatters/${item.chatterLogin}`} prefetch={false}>{item.chatterLogin}</Link>}</td><td><StatusPill tone={item.eventType === "join" ? "success" : "neutral"}>{formatStatus(item.eventType)}</StatusPill></td><td>{formatStatus(item.source)}</td><td className="number-cell">{item.confidence}%</td></tr>);
     case "presence": return table(await getApiData<StreamDetailPage<StreamPresence>>(endpoint, init), ["Sampled", "Chatters", "Pages", "Source", "Confidence", "Status"], (item) =>

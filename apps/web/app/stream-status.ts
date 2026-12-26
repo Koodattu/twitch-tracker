@@ -22,20 +22,31 @@ export function summarizeLiveObservations(streams: LiveStreamSummary[], now: Dat
     recentCount: recent.length,
     unconfirmedCount: streams.length - recent.length,
     viewerSampleCount: withViewers.length,
-    viewerCount: withViewers.length === 0 ? null : withViewers.reduce((sum, stream) => sum + stream.viewerCount!, 0),
-    chatTrackedCount: recent.filter((stream) => stream.isChatTracked).length
+    viewerCount: withViewers.length === 0 ? null : withViewers.reduce((sum, stream) => sum + stream.viewerCount!, 0)
   };
 }
 
-export function rankLiveStreams(streams: LiveStreamSummary[], now: Date, order: "viewers" | "newest" | "chat") {
-  const candidates = order === "chat"
-    ? streams.filter(stream => stream.isChatTracked && isRecentObservation(stream.lastSeenLiveAt, now))
-    : streams;
+/** Categories of recently seen streams, largest known audience first. */
+export function summarizeLiveCategories(streams: LiveStreamSummary[], now: Date) {
+  const categories = new Map<string, { name: string; streamCount: number; viewerCount: number | null }>();
+  for (const stream of streams) {
+    if (stream.categoryName == null || !isRecentObservation(stream.lastSeenLiveAt, now)) continue;
+    const category = categories.get(stream.categoryName) ?? { name: stream.categoryName, streamCount: 0, viewerCount: null };
+    category.streamCount += 1;
+    if (stream.viewerCount != null && isRecentObservation(stream.viewerObservedAt, now)) {
+      category.viewerCount = (category.viewerCount ?? 0) + stream.viewerCount;
+    }
+    categories.set(category.name, category);
+  }
+  return [...categories.values()].sort((a, b) => (b.viewerCount ?? -1) - (a.viewerCount ?? -1) || b.streamCount - a.streamCount);
+}
+
+export function rankLiveStreams(streams: LiveStreamSummary[], now: Date, order: "viewers" | "newest") {
   // Preserve API tie order. Old audience samples must not outrank a fresh zero.
   const tier = (stream: LiveStreamSummary) => {
     if (!isRecentObservation(stream.lastSeenLiveAt, now)) return 2;
     return order === "newest" || (stream.viewerCount != null && isRecentObservation(stream.viewerObservedAt, now)) ? 0 : 1;
   };
-  return [...candidates].sort((a, b) => tier(a) - tier(b)
+  return [...streams].sort((a, b) => tier(a) - tier(b)
     || (order === "newest" ? Date.parse(b.startedAt) - Date.parse(a.startedAt) : 0));
 }

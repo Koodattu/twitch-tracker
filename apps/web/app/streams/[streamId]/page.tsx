@@ -15,7 +15,7 @@ export default async function StreamPage({ params }: { params: Promise<{ streamI
   const activity = await getApiData<StreamOverview>(`/api/streams/${encodeURIComponent(streamId)}/overview`, { ...await getPublicApiInit(), cache: "no-store" });
   if (activity == null) return <section className="panel"><EmptyState title="Activity unavailable" description="Stream activity could not be loaded. Try again to refresh this session." action={<RetryButton />} /></section>;
   return <>
-    <section className="stat-row stream-summary" aria-label="Stream summary">
+    <section className="stat-row" aria-label="Stream summary">
       <MetricCard label="Average viewers" value={formatCount(activity.totals.viewerCountAvg)} />
       <MetricCard label="Peak viewers" value={formatCount(activity.totals.viewerCountMax)} />
       <MetricCard label="Messages captured" value={formatCount(activity.totals.messageCount)} />

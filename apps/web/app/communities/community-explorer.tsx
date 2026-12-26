@@ -364,7 +364,7 @@ export function CommunityExplorer({ map, canLookupChatter = false }: { map: Comm
     {map.graph.nodes.length === 0 ? <div className="community-empty community-glass"><EmptyState title="Not enough recorded chat activity" description="No channels meet the activity threshold for this reporting window yet." /></div> :
       <section className="community-search community-glass" aria-label="Find a channel">
         <div className="community-search-bar"><span aria-hidden="true">⌕</span>
-          <input ref={search} id="community-search" type="search" placeholder="Find a channel…" aria-label="Search channels" value={query}
+          <input ref={search} id="community-search" type="search" placeholder="Find on the map…" aria-label="Search channels" value={query}
             aria-controls={searchOpen ? "community-search-results" : undefined}
             onFocus={() => setPanel("search")} onClick={() => setPanel("search")}
             onChange={(event) => { setQuery(event.target.value); setPage(0); setPanel("search"); }}

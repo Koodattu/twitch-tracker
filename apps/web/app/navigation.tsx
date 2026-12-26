@@ -2,7 +2,9 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Avatar, StatusPill } from "./ui";
+import { Suspense } from "react";
+import { ChannelSearch, HeaderSearch } from "./channel-search";
+import { Avatar } from "./ui";
 
 export type NavigationViewer = null | {
   login: string | null;
@@ -47,21 +49,19 @@ export function AppHeader({ viewer, authConfigured, loading = false }: { viewer:
           })}
         </nav>
 
+        <Suspense fallback={<ChannelSearch />}><HeaderSearch /></Suspense>
+
         <div className="account-area">
           {loading ? (
             <span className="account-skeleton" role="status"><span className="sr-only">Loading account</span></span>
           ) : viewer == null ? (
             authConfigured ? (
-              <a className="button button-compact" href="/api/auth/twitch/start">Log in with Twitch</a>
+              <a className="button button-secondary" href="/api/auth/twitch/start" aria-label="Log in with Twitch">Log in</a>
             ) : null
           ) : (
             <Link className="account-link" href="/me" aria-label={`Open account for ${viewerName}`}>
               <Avatar name={viewerName} src={viewer.profileImageUrl} size="small" />
-              <span className="account-copy">
-                <strong>{viewerName}</strong>
-                <span>{viewer.isAdmin ? "Administrator" : "Own data"}</span>
-              </span>
-              {viewer.isAdmin ? <StatusPill tone="accent">Admin</StatusPill> : null}
+              <span className="account-name">{viewerName}</span>
             </Link>
           )}
         </div>

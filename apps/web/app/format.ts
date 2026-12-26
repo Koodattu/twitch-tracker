@@ -9,6 +9,13 @@ const dateTimeFormatter = new Intl.DateTimeFormat("en-GB", {
   timeZoneName: "short"
 });
 
+const dayFormatter = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+/** Formats a UTC calendar day such as 2026-12-26. */
+export function formatDay(day: string) {
+  return dayFormatter.format(new Date(day));
+}
+
 export function formatCount(value: number | null | undefined, fallback = "—") {
   return value == null ? fallback : countFormatter.format(value);
 }
@@ -66,4 +73,26 @@ export function formatStatus(value: string) {
   return value
     .replaceAll("_", " ")
     .replace(/\b\w/g, (character) => character.toUpperCase());
+}
+
+const eventLabels: Record<string, string> = {
+  "sub": "New subscription",
+  "resub": "Resubscription",
+  "subgift": "Gifted subscription",
+  "submysterygift": "Gifted subscriptions",
+  "raid": "Raid",
+  "incoming_raid": "Incoming raid",
+  "outgoing_raid": "Outgoing raid",
+  "announcement": "Announcement",
+  "viewermilestone": "Watch streak",
+  "sharedchatnotice": "Shared chat notice",
+  "channel.raid": "Raid",
+  "channel.update": "Title or category changed",
+  "stream.online": "Stream started",
+  "stream.offline": "Stream ended"
+};
+
+export function formatEventType(eventType: string) {
+  const type = eventType.replace(/^irc\.usernotice\./, "");
+  return eventLabels[type] ?? formatStatus(type.replaceAll(".", "_"));
 }

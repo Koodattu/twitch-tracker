@@ -2,11 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import type { ChannelDirectoryEntry, DetailPage } from "@twitch-tracker/shared";
 import { getApiData, getDetailPageNumber, getPublicApiInit } from "../api-client";
-import { formatDateTime, formatRelativeTime } from "../format";
+import { formatRelativeTime } from "../format";
 import { Avatar, EmptyState } from "../ui";
 import { RetryButton } from "../retry-button";
 import { StreamStatusBadge } from "../stream-status-badge";
-import { ChannelSearch } from "../channel-search";
 
 export const metadata: Metadata = { title: "Channels" };
 
@@ -20,17 +19,11 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Pro
   const now = new Date();
 
   return <>
-    <section className="live-page-header">
-      <div className="page-title">
-      <h1>Channels</h1>
-      <p>Live and past Finnish streams</p>
-      </div>
-      <ChannelSearch query={query} />
+    <section className="page-bar">
+      <h1>{query === "" ? "Channels" : `Results for “${query}”`}</h1>
+      {query === "" ? <p>Latest broadcast first</p> : <Link className="text-link" href="/channels" prefetch={false}>Clear search</Link>}
     </section>
-    <section className="panel channel-directory" aria-labelledby="channel-results-heading">
-      <div className="panel-header"><div className="panel-heading">
-        <h2 id="channel-results-heading">{query === "" ? "Latest broadcasts" : `Results for “${query}”`}</h2>
-      </div></div>
+    <section className="panel" aria-label="Channel list">
       {channels == null ? <EmptyState title="Channels are unavailable" description="The channel directory could not be loaded. Try again to keep your search." action={<RetryButton />} />
         : channels.items.length === 0 ? <EmptyState
           title={page > 1 ? "No channels on this page" : query === "" ? "No channels recorded yet" : "No matching channels"}
@@ -39,25 +32,27 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Pro
         : <ul className="channel-directory-list">{channels.items.map(channel => {
           const name = channel.displayName ?? channel.login;
           return <li className="channel-directory-row" key={channel.twitchUserId}>
-            <Link className="channel-directory-identity" href={`/channels/${encodeURIComponent(channel.login)}`} prefetch={false}>
-              <Avatar name={name} src={channel.profileImageUrl} />
-              <span><strong>{name}</strong>{name.toLowerCase() === channel.login ? null : <span>@{channel.login}</span>}</span>
-            </Link>
+            <Avatar name={name} src={channel.profileImageUrl} />
+            <div className="channel-directory-identity">
+              <Link className="live-name row-link" href={`/channels/${encodeURIComponent(channel.login)}`} prefetch={false}>{name}</Link>
+              {name.toLowerCase() === channel.login ? null : <span className="muted">@{channel.login}</span>}
+            </div>
             <div className="channel-directory-broadcast">
-              <Link href={`/streams/${encodeURIComponent(channel.latestStreamId)}`} prefetch={false}>{channel.latestTitle ?? "Untitled stream"}</Link>
+              <Link className="live-title" href={`/streams/${encodeURIComponent(channel.latestStreamId)}`} prefetch={false}>{channel.latestTitle ?? "Untitled stream"}</Link>
               <span className="muted">{channel.latestCategoryName ?? "Category unavailable"}</span>
             </div>
             <div className="channel-directory-time">
-              {channel.endedAt == null ? <><StreamStatusBadge stream={channel} now={now} /><span>Seen live {formatRelativeTime(channel.lastSeenLiveAt, now)}</span></> : <span>Ended {formatRelativeTime(channel.endedAt, now)}</span>}
-              <time dateTime={channel.startedAt}>Started {formatDateTime(channel.startedAt)}</time>
+              {channel.endedAt == null ? <><StreamStatusBadge stream={channel} now={now} />
+                <time dateTime={channel.startedAt}>Started {formatRelativeTime(channel.startedAt, now)}</time></>
+                : <time dateTime={channel.endedAt}>Ended {formatRelativeTime(channel.endedAt, now)}</time>}
             </div>
           </li>;
         })}</ul>}
       {channels == null || (channels.items.length === 0 && page === 1) ? null : <nav className="pagination" aria-label="Channel result pages">
         <span>Page {page} · {channels.items.length} {channels.items.length === 1 ? "channel" : "channels"}</span>
         <div className="pagination-actions">
-          {page > 1 ? <Link className="button button-secondary" href={href(page - 1)} prefetch={false}>Previous page</Link> : null}
-          {channels.hasMore ? <Link className="button button-secondary" href={href(page + 1)} prefetch={false}>Next page</Link> : null}
+          {page > 1 ? <Link className="button button-secondary" href={href(page - 1)} prefetch={false}>Previous</Link> : null}
+          {channels.hasMore ? <Link className="button button-secondary" href={href(page + 1)} prefetch={false}>Next</Link> : null}
         </div>
       </nav>}
     </section>

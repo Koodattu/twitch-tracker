@@ -1,4 +1,3 @@
-import Link from "next/link";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import type { ChannelProfile } from "@twitch-tracker/shared";
@@ -19,12 +18,12 @@ export default async function ChannelLayout({ params, children }: { params: Prom
   const name = channel.displayName ?? channel.login ?? login;
   const base = `/channels/${encodeURIComponent(login)}`;
   return <>
-    <section className="page-title page-title-wide channel-heading">
+    <section className="page-title page-title-wide">
       <div className="page-heading-row">
-        <div className="identity-heading"><Avatar name={name} src={channel.profileImageUrl} size="medium" /><div><Link className="text-link" href="/channels">Channels</Link><h1>{name}</h1></div></div>
+        <div className="identity-heading"><Avatar name={name} src={channel.profileImageUrl} size="large" /><div><h1>{name}</h1>
+          {channel.description == null || channel.description === "" ? null : <p title={channel.description}>{channel.description}</p>}</div></div>
         <a className="button button-secondary" href={`https://www.twitch.tv/${encodeURIComponent(channel.login ?? login)}`} target="_blank" rel="noreferrer">Open on Twitch ↗</a>
       </div>
-      {channel.description == null || channel.description === "" ? null : <details className="channel-about"><summary>About {name}</summary><p>{channel.description}</p></details>}
     </section>
     <DetailNavigation label="Channel pages" preserveSearch={["days", "end", "measure", "day"]} links={[{ path: base, label: "Overview" }, { path: `${base}/streams`, label: "Streams" }, { path: `${base}/data`, label: "Data" }]} />
     {children}

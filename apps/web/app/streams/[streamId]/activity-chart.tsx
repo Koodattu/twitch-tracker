@@ -110,15 +110,16 @@ export function StreamActivityChart({ activity, streamId }: { activity: StreamOv
   }
   const highlights = [
     ...(activity.peakAudience == null ? [] : [{ label: "Peak audience", value: `${formatCount(activity.peakAudience.viewers)} viewers`, time: activity.peakAudience.time }]),
-    ...(activity.busiestChat == null ? [] : [{ label: "Busiest chat interval", value: `${formatCount(activity.busiestChat.messages)} messages / ${activity.busiestChat.minutes} min`, time: activity.busiestChat.time }]),
-    ...(activity.largestRaid == null ? [] : [{ label: "Largest incoming raid", value: `${formatCount(activity.largestRaid.viewers)} viewers`, time: activity.largestRaid.time }])
+    ...(activity.busiestChat == null ? [] : [{ label: "Busiest chat", value: `${formatCount(activity.busiestChat.messages)} messages / ${activity.busiestChat.minutes} min`, time: activity.busiestChat.time }]),
+    ...(activity.largestRaid == null ? [] : [{ label: "Largest raid", value: `${formatCount(activity.largestRaid.viewers)} viewers`, time: activity.largestRaid.time }])
   ];
   return <>
-    {highlights.length === 0 ? null : <section className="stream-highlights" aria-label="Session highlights">{highlights.map((highlight) => <button className="stream-highlight" type="button" key={highlight.label} onClick={() => focusTime(highlight.time)} disabled={!hasData}>
-      <span className="stat-label">{highlight.label}</span><strong>{highlight.value}</strong><span className="stat-detail">{formatDateTime(highlight.time)}</span>
-    </button>)}</section>}
     <section className="panel">
-      <div className="panel-header"><div className="panel-heading"><h2>Activity over time</h2><p>{activity.intervalMinutes}-minute chart intervals · UTC</p></div></div>
+      <div className="panel-header"><div className="panel-heading"><h2>Activity over time</h2><p>{activity.intervalMinutes}-minute intervals, UTC</p></div>
+        {highlights.length === 0 || !hasData ? null : <div className="stream-highlights" role="group" aria-label="Jump to a highlight">{highlights.map((highlight) => <button className="stream-highlight" type="button" key={highlight.label} onClick={() => focusTime(highlight.time)} title={formatDateTime(highlight.time)}>
+          {highlight.label} <strong>{highlight.value}</strong>
+        </button>)}</div>}
+      </div>
       {invalid ? <p className="data-note padded" role="status">The linked time or chart options are unavailable. Showing the available session data; choose an interval to update the link.</p> : null}
       {!hasData ? <EmptyState title="No activity yet" description="The chart will appear when activity observations are available." /> : <figure className="chart-figure">
         <div className="chart-legend stream-chart-controls" role="group" aria-label="Visible metrics">{series.map((item) => <button type="button" aria-pressed={view.series.includes(item.key)} key={item.key} onClick={() => update({ ...view, series: series.filter((candidate) => candidate.key === item.key ? !view.series.includes(item.key) : view.series.includes(candidate.key)).map((candidate) => candidate.key) })}><i className={`chart-key-${item.color}`} aria-hidden="true" />{item.label}</button>)}</div>
@@ -165,7 +166,7 @@ export function StreamActivityChart({ activity, streamId }: { activity: StreamOv
           </>}
         </div>
         <div className="stream-chart-inspector">
-          <p id="stream-chart-help" className="muted">Hover to inspect. Click or tap to pin. Arrow keys move the selection.</p>
+          <p id="stream-chart-help" className="sr-only">Arrow keys move the selection.</p>
           <div className="stream-chart-values sr-only" aria-live={hoverIndex == null ? "polite" : "off"}>
             {selected == null ? null : <><strong>{formatDateTime(selected.time)}. </strong><span>{formatCount(selected.viewers)} average / {formatCount(selected.viewerPeak)} peak viewers. </span><span>{formatCount(selected.messagesPerMinute)} messages / min. </span><span>{formatCount(selected.activeChatters)} peak active chatters. </span>{selected.interrupted ? <span className="muted">Missing observations in or before this interval</span> : null}</>}
           </div>
@@ -176,7 +177,7 @@ export function StreamActivityChart({ activity, streamId }: { activity: StreamOv
           </div>
           {share == null ? null : <div className="stream-share-result" role="status">{share.copied ? "View link copied. It includes the selected interval and visible metrics." : <label>Copy this view link<input className="search-input" readOnly value={share.url} onFocus={(event) => event.currentTarget.select()} /></label>}</div>}
         </div>
-        <figcaption className="data-note padded">The dashed line shows peak viewers. Gaps mark missing observations. Chat counts include captured activity only.</figcaption>
+        <figcaption className="data-note padded">The dashed line shows peak viewers. Gaps mark missing observations. Chat counts include captured activity only and can take a few minutes to update.</figcaption>
       </figure>}
       {points.length === 0 ? null : <details className="stream-interval-figures" onToggle={event => setShowFigures(event.currentTarget.open)}><summary>Interval figures · {points.length} intervals</summary>
         <p className="data-note">Same values and UTC intervals as the chart. A dash means no observation. Active chatters are the maximum distinct speakers in an original activity interval, not unique people across the session. Open a time to inspect its events.</p>
@@ -185,7 +186,6 @@ export function StreamActivityChart({ activity, streamId }: { activity: StreamOv
           <tbody>{points.map((point) => <tr key={point.time}><th scope="row"><Link href={eventsHref(point)} prefetch={false}>{formatDateTime(point.time)}</Link></th><td className="number-cell">{formatCount(point.viewers)} / {formatCount(point.viewerPeak)}</td><td className="number-cell">{formatCount(point.messagesPerMinute)}</td><td className="number-cell">{formatCount(point.activeChatters)}</td><td>{point.interrupted ? "Gap or partial interval" : "Recorded"}</td></tr>)}</tbody>
         </table></div> : null}
       </details>}
-      <p className="data-note padded">Chat can take a few minutes to update. The latest live interval may be partial.</p>
     </section>
   </>;
 }

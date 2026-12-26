@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { ChannelOverview } from "@twitch-tracker/shared";
 import { getApiData, getPublicApiInit } from "../../api-client";
-import { formatCount, formatDateTime, formatDuration, formatRelativeTime } from "../../format";
+import { formatCount, formatDateTime, formatDay, formatDuration, formatRelativeTime } from "../../format";
 import { DetailUnavailable } from "../../detail-ui";
 import { EmptyState, MetricCard } from "../../ui";
 import { StreamStatusBadge } from "../../stream-status-badge";
@@ -10,6 +10,7 @@ import { ViewerTrendChart } from "./viewer-trend-chart";
 import { CategoryArt } from "./category-art";
 import { channelViewQuery, readChannelView, type ChannelSearch } from "./channel-view";
 import { PeriodControls } from "./period-controls";
+import { ChannelSessionList } from "./session-list";
 
 export default async function ChannelPage({ params, searchParams }: { params: Promise<{ login: string }>; searchParams: Promise<ChannelSearch> }) {
   const { login } = await params;
@@ -27,15 +28,15 @@ export default async function ChannelPage({ params, searchParams }: { params: Pr
   const streamPath = `${pathname}/streams?${channelViewQuery({ ...view, day: undefined })}`;
   const chatDays = overview.daily.filter((day) => day.messageCount > 0);
   const busiestChat = [...chatDays].sort((a, b) => b.messageCount - a.messageCount)[0];
-  const categoryShare = overview.categorySeconds === 0 || topCategories[0] == null ? 0 : Math.round(topCategories[0].liveSeconds / overview.categorySeconds * 100);
   return <div className="channel-overview">
     {view.invalid ? <p className="data-note" role="status">Some view options were invalid. Showing the valid period and selections below.</p> : null}
-    {liveSession == null ? null : <div className="channel-live">
-      <div className="channel-live-copy"><StreamStatusBadge stream={liveSession} now={now} /><strong>{liveSession.latestTitle ?? "Latest stream session"}</strong><span className="muted">{liveSession.latestCategoryName == null ? "" : `${liveSession.latestCategoryName} · `}Seen live {formatRelativeTime(liveSession.lastSeenLiveAt, now)}</span></div>
-      <Link className="button button-secondary button-compact" href={channelStreamHref(liveSession.twitchStreamId, returnTo)} prefetch={false}>View stream</Link>
-    </div>}
+    {liveSession == null ? null : <Link className="channel-live" href={channelStreamHref(liveSession.twitchStreamId, returnTo)} prefetch={false}>
+      <StreamStatusBadge stream={liveSession} now={now} /><strong>{liveSession.latestTitle ?? "Latest stream session"}</strong>
+      <span className="muted">{liveSession.latestCategoryName == null ? "" : `${liveSession.latestCategoryName} · `}Seen live {formatRelativeTime(liveSession.lastSeenLiveAt, now)}</span>
+      <span className="channel-live-action">View stream</span>
+    </Link>}
     {controls}
-    <section className="stat-row stream-summary channel-metrics" aria-label={`Channel summary for ${overview.fromDay} to ${overview.toDay}`}>
+    <section className="stat-row" aria-label={`Channel summary for ${overview.fromDay} to ${overview.toDay}`}>
       <MetricCard label="Average viewers" value={formatCount(totals?.viewerCountAvg)} />
       <MetricCard label="Peak viewers" value={formatCount(totals?.viewerCountMax)} />
       <MetricCard label="Hours streamed" value={totals == null ? "—" : `${formatCount(Math.round(totals.liveSeconds / 3600 * 10) / 10)}h`} />
@@ -43,42 +44,33 @@ export default async function ChannelPage({ params, searchParams }: { params: Pr
     </section>
     <ViewerTrendChart key={`${overview.fromDay}:${overview.toDay}`} overview={overview} login={login} />
     <div className="channel-discovery-grid">
-      <section className="panel channel-categories">
-        <div className="panel-header"><div className="panel-heading"><h2>Top games & categories</h2><p>By observed airtime · Selected {view.days} days</p></div>{overview.categoryCount > 0 ? <span className="badge">{formatCount(overview.categoryCount)} {overview.categoryCount === 1 ? "category" : "categories"}</span> : null}</div>
-        {topCategories.length === 0 ? <EmptyState title="No category history yet" description="Games and categories will appear as more stream activity is observed." /> : <>
-          <div className="channel-category-grid">{topCategories.map((category, index) => {
-            const share = Math.round(category.liveSeconds / overview.categorySeconds * 100);
-            return <article className="channel-category" key={category.id}>
-              <div className="channel-category-cover"><CategoryArt id={category.id} /><span className="channel-category-rank">{index + 1}</span></div>
-              <h3>{category.name}</h3>
-              <div className="channel-category-time"><strong>{formatDuration(category.liveSeconds)}</strong><span>{share}%</span></div>
-              <meter className="channel-share" min={0} max={100} value={share} aria-label={`${category.name}: ${share}% of classified airtime`} />
-              <p>{formatCount(category.viewerCountAvg)} <span>avg viewers</span></p>
-            </article>;
-          })}</div>
-          <div className="channel-category-summary"><span><strong>{topCategories[0]!.name}</strong> made up {categoryShare}% of classified airtime.</span><span className="muted">{formatDuration(overview.categorySeconds)} classified</span></div>
-        </>}
+      <section className="panel">
+        <div className="panel-header"><div className="panel-heading"><h2>Top categories</h2><p>Share of streamed time{overview.categoryCount > topCategories.length ? ` · Top ${topCategories.length} of ${formatCount(overview.categoryCount)}` : ""}</p></div></div>
+        {topCategories.length === 0 ? <EmptyState title="No category history yet" description="Games and categories will appear as more stream activity is observed." /> : <ol className="channel-category-list">{topCategories.map(category => {
+          const share = Math.round(category.liveSeconds / overview.categorySeconds * 100);
+          return <li key={category.id}>
+            <CategoryArt id={category.id} />
+            <div><h3>{category.name}</h3>
+              <meter className="channel-share" min={0} max={100} value={share} aria-label={`${category.name}: ${share}% of classified airtime`} /></div>
+            <span className="channel-category-time"><strong>{formatDuration(category.liveSeconds)}</strong><small>{share}%</small></span>
+            <span className="channel-category-time"><strong>{formatCount(category.viewerCountAvg)}</strong><small>avg viewers</small></span>
+          </li>;
+        })}</ol>}
       </section>
-      <section className="panel channel-chat-summary">
-        <div className="panel-header"><div className="panel-heading"><h2>Chat activity</h2><p>From captured chat · Selected {view.days} days</p></div></div>
+      <section className="panel">
+        <div className="panel-header"><div className="panel-heading"><h2>Chat activity</h2><p>Captured messages only</p></div></div>
         {chatDays.length === 0 ? <EmptyState title="No chat activity recorded" description="Chat isn’t captured for every stream. This doesn’t mean nobody was chatting." /> : <div className="channel-chat-body">
           <div className="channel-chat-total"><strong>{formatCount(totals?.messageCount)}</strong><span>messages captured</span></div>
           <div className="channel-chat-fact"><span>Days with captured chat</span><strong>{formatCount(chatDays.length)}</strong></div>
-          {busiestChat == null ? null : <div className="channel-chat-fact"><span>Busiest day<small>{busiestChat.day}</small></span><strong>{formatCount(busiestChat.messageCount)}<small>messages</small></strong></div>}
-          <p className="channel-caption">Captured activity can include Shared Chat. It doesn’t measure unique viewers or time spent watching.</p>
+          {busiestChat == null ? null : <div className="channel-chat-fact"><span>Busiest day<small>{formatDay(busiestChat.day)}</small></span><strong>{formatCount(busiestChat.messageCount)}<small>messages</small></strong></div>}
         </div>}
       </section>
     </div>
-    <section className="panel channel-recent">
-      <div className="panel-header"><div className="panel-heading"><h2>Recent streams</h2><p>The latest from this channel · Across all dates</p></div><Link className="text-link" href={streamPath} prefetch={false}>Compare streams</Link></div>
-      {overview.recentSessions.length === 0 ? <EmptyState title="No streams recorded yet" description="Recent streams will appear here when this channel goes live." /> : <div className="channel-recent-grid">{overview.recentSessions.slice(0, 3).map((session) => <Link className="channel-recent-card" key={session.twitchStreamId} href={channelStreamHref(session.twitchStreamId, returnTo)} prefetch={false}>
-        <CategoryArt id={session.latestCategoryId} />
-        <div><span className="channel-recent-date">{session.endedAt == null ? <StreamStatusBadge stream={session} now={now} /> : <time dateTime={session.startedAt}>{formatDateTime(session.startedAt)}</time>}</span>
-          <h3>{session.latestTitle ?? "Untitled stream"}</h3><p>{session.latestCategoryName ?? "Category unavailable"}</p>
-          <span className="channel-caption">{formatDuration(Math.max(0, (Date.parse(session.endedAt ?? session.lastSeenLiveAt) - Date.parse(session.startedAt)) / 1000))}{session.endedAt == null ? " observed" : " streamed"}</span>
-        </div>
-      </Link>)}</div>}
+    <section className="panel">
+      <div className="panel-header"><div className="panel-heading"><h2>Recent streams</h2></div><Link className="text-link" href={streamPath} prefetch={false}>All streams</Link></div>
+      {overview.recentSessions.length === 0 ? <EmptyState title="No streams recorded yet" description="Recent streams will appear here when this channel goes live." />
+        : <ChannelSessionList sessions={overview.recentSessions.slice(0, 5)} returnTo={returnTo} />}
     </section>
-    <details className="channel-methodology"><summary>About these numbers</summary><p>Stream time is split across UTC days and limited to this period. Audience averages are weighted by observed time; observations are carried forward for up to {formatDuration(overview.observationGapSeconds)}, with longer gaps left uncounted. Category shares use only airtime with a known category. Missing data is shown as a dash, not zero.</p><p>Audience observed for {formatDuration(overview.viewerSeconds)}. Categories observed for {formatDuration(overview.categorySeconds)}. Chat totals can take a few minutes to update and only include captured activity.</p></details>
+    <details className="channel-methodology"><summary>About these numbers</summary><p>Stream time is split across UTC days and limited to this period. Audience averages are weighted by observed time; observations are carried forward for up to {formatDuration(overview.observationGapSeconds)}, with longer gaps left uncounted. Category shares use only airtime with a known category. Missing data is shown as a dash, not zero.</p><p>Audience observed for {formatDuration(overview.viewerSeconds)}. Categories observed for {formatDuration(overview.categorySeconds)}. Chat totals can take a few minutes to update, only include captured activity and can include Shared Chat. Loaded {formatDateTime(overview.asOf)}.</p></details>
   </div>;
 }

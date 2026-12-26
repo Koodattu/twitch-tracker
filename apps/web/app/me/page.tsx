@@ -95,20 +95,13 @@ export default async function MePage({ searchParams }: { searchParams: Promise<{
       {me == null ? (
         <section className="panel"><EmptyState title="Account service unavailable" description="Your account and privacy settings could not be loaded. Try again to reconnect." action={<RetryButton />} /></section>
       ) : me.user == null ? (
-        <section className="login-panel">
-          <div className="login-copy">
-            <h2>Sign in with Twitch</h2>
-            <p>Twitch confirms your identity. We don’t ask for your email or password.</p>
-            {me?.authConfigured === true ? (
-              <a className="button" href="/api/auth/twitch/start">Continue with Twitch</a>
-            ) : (
-              <div className="callout callout-warning"><div><strong>Twitch login is unavailable</strong><p>Sign-in is temporarily unavailable. Please try again later.</p></div></div>
-            )}
-          </div>
-          <aside className="login-aside">
-            <span className="eyebrow">What you can inspect</span>
-            <ul><li>Your retained messages</li><li>The channel and stream context</li><li>Your privacy and deletion requests</li></ul>
-          </aside>
+        <section className="panel login-panel">
+          <p>Twitch confirms your identity. We don’t ask for your email or password.</p>
+          {me?.authConfigured === true ? (
+            <a className="button" href="/api/auth/twitch/start">Continue with Twitch</a>
+          ) : (
+            <div className="callout callout-warning"><div><strong>Twitch login is unavailable</strong><p>Sign-in is temporarily unavailable. Please try again later.</p></div></div>
+          )}
         </section>
       ) : (
         <>

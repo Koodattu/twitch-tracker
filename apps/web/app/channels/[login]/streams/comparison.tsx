@@ -14,7 +14,8 @@ export function StreamComparison({ sessions, search, returnTo }: {
   const first = sessions.find(item => item.twitchStreamId === search.first);
   const second = sessions.find(item => item.twitchStreamId === search.second);
   const requested = search.first != null || search.second != null;
-  return <section className="stream-compare" aria-label="Compare streams">
+  return <details className="stream-compare" open={requested}>
+    <summary>Compare two streams</summary>
     <form action={path} method="get">
       {[...new URLSearchParams(query)].map(([key, value]) => <input type="hidden" name={key} value={value} key={key} />)}
       {(["first", "second"] as const).map((field, index) => <label key={field}>
@@ -30,7 +31,7 @@ export function StreamComparison({ sessions, search, returnTo }: {
     {!requested ? null : first == null || second == null || first === second
       ? <p role="status">Choose two different streams from this page.</p>
       : <ComparisonTable pair={[first, second]} returnTo={returnTo} />}
-  </section>;
+  </details>;
 }
 
 async function ComparisonTable({ pair, returnTo }: { pair: ChannelSession[]; returnTo: string }) {

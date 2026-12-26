@@ -7,6 +7,6 @@ export function StreamStatusBadge({ stream, now = new Date() }: {
 }) {
   const status = getStreamStatus(stream, now);
   return <StatusPill tone={status === "recent" ? "success" : status === "unconfirmed" ? "warning" : "neutral"}>
-    {status === "recent" ? "Recently live" : status === "unconfirmed" ? "Unconfirmed" : "Ended"}
+    {status === "recent" ? "Live" : status === "unconfirmed" ? "Unconfirmed" : "Ended"}
   </StatusPill>;
 }
