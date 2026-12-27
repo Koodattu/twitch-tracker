@@ -496,6 +496,18 @@ li,
   padding: 24px 0 max(56px, env(safe-area-inset-bottom));
 }
 
+.site-footer { flex: none; text-align: center; color: var(--muted); font-size: 13px; }
+.site-footer a { display: inline-block; padding: 10px 14px max(10px, env(safe-area-inset-bottom)); }
+.site-footer a:hover { color: var(--foreground); text-decoration: underline; }
+.website-privacy { max-width: 66ch; margin: 0 auto; line-height: 1.6; }
+.website-privacy h1 { margin-top: 0; font-size: 24px; }
+.website-privacy h2 { margin: 24px 0 0; font-size: 18px; }
+.website-privacy p { color: var(--muted-strong); }
+.website-privacy .text-link { font-size: inherit; }
+.website-privacy .panel { padding: 16px 18px; }
+.website-privacy .panel p:first-child { margin-top: 0; color: var(--foreground); }
+.website-privacy .panel p:last-child { margin-bottom: 0; font-size: 14px; }
+
 .loading-layout,
 .skeleton-panel {
   display: grid;

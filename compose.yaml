@@ -109,6 +109,7 @@ services:
     restart: unless-stopped
     environment:
       INTERNAL_API_URL: http://api:4000
+      WEBSITE_ANALYTICS: ${WEBSITE_ANALYTICS:-on}
     tmpfs:
       - /tmp:size=64m,mode=1777
       - /app/apps/web/.next/cache:size=128m,uid=1000,gid=1000,mode=0750

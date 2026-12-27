@@ -30,6 +30,8 @@ pnpm typecheck
 pnpm build
 ```
 
+See [website analytics](docs/website-analytics.md) for public page counts, performance and privacy controls.
+
 ## Production
 
 Production Compose is fail-closed: it requires a public hostname, immutable administrator ID, private environment values, HTTPS, and an off-host backup mount. It pins Node, Caddy, and the latest PostgreSQL 16 patch by digest; PostgreSQL stays on major 16 because existing volumes require a deliberate major-version migration.

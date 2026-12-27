@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import "./globals.css";
 import { getViewer } from "./api-client";
 import { AppHeader } from "./navigation";
+import { WebsiteVisits } from "./website-visits";
 
 export const metadata: Metadata = {
   title: {
@@ -28,6 +29,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <ViewerHeader />
         </Suspense>
         <main className="shell" id="main-content">{children}</main>
+        <footer className="site-footer"><a href="/privacy">Website privacy</a></footer>
       </body>
     </html>
   );
@@ -36,5 +38,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 async function ViewerHeader() {
   const me = await getViewer();
 
-  return <AppHeader viewer={me?.user ?? null} authConfigured={me?.authConfigured ?? false} />;
+  return <>
+    <AppHeader viewer={me?.user ?? null} authConfigured={me?.authConfigured ?? false} />
+    {process.env.WEBSITE_ANALYTICS === "on" ? <WebsiteVisits /> : null}
+  </>;
 }
