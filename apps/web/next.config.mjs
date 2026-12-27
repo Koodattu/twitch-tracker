@@ -15,6 +15,10 @@ const nextConfig = {
   turbopack: {
     root: workspaceRoot
   },
+  async redirects() {
+    // These were separate pages before the channel page showed everything.
+    return ["streams", "data"].map((page) => ({ source: `/channels/:login/${page}`, destination: "/channels/:login", permanent: true }));
+  },
   async rewrites() {
     return [
       {

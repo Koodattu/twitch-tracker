@@ -29,13 +29,13 @@ export function StatusPill({ children, tone = "neutral" }: { children: ReactNode
   return <span className={`status-pill status-${tone}`}>{children}</span>;
 }
 
-export function EmptyState({ title, description, action }: { title: string; description: string; action?: ReactNode }) {
+export function EmptyState({ title, description, action }: { title: string; description?: string | undefined; action?: ReactNode }) {
   return (
     <div className="empty-state">
       <span className="empty-mark" aria-hidden="true">·</span>
       <div>
         <h3>{title}</h3>
-        <p>{description}</p>
+        {description == null ? null : <p>{description}</p>}
       </div>
       {action == null ? null : <div className="empty-action">{action}</div>}
     </div>

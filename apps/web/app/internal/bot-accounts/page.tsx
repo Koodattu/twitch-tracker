@@ -60,7 +60,7 @@ export default async function BotAccountsPage() {
   return (
     <>
       <section className="page-title page-title-wide">
-        <div className="page-heading-row"><div><h1>Bot accounts</h1><p>Twitch will ask you to authorize every connection. Confirm that Twitch shows the dedicated bot account before approving.</p></div><a className="button" href="/api/internal/bot-accounts/oauth/start">Connect bot account</a></div>
+        <div className="page-heading-row"><div><h1>Bot accounts</h1><p>Check that Twitch shows the bot account, not your own, before approving.</p></div><a className="button" href="/api/internal/bot-accounts/oauth/start">Connect bot account</a></div>
       </section>
 
       {accounts == null ? (
@@ -76,7 +76,7 @@ export default async function BotAccountsPage() {
 
           <section className="panel">
             <div className="panel-header"><div className="panel-heading"><h2>Account pool</h2></div><StatusPill>{accounts.length} accounts</StatusPill></div>
-            {accounts.length === 0 ? <EmptyState title="No bot accounts connected" description="Connect a dedicated Twitch bot identity before enabling chat ingestion." action={<a className="button" href="/api/internal/bot-accounts/oauth/start">Connect bot account</a>} /> : (
+            {accounts.length === 0 ? <EmptyState title="No bot accounts connected" action={<a className="button" href="/api/internal/bot-accounts/oauth/start">Connect bot account</a>} /> : (
               <div className="table-scroll" role="region" aria-label="Bot account pool" tabIndex={0}><table className="table"><thead><tr><th scope="col">Account</th><th scope="col">State</th><th scope="col">Capacity</th><th scope="col">Blocked</th><th scope="col">Token</th><th scope="col">Scopes</th><th scope="col">Updated</th></tr></thead><tbody>
                 {accounts.map((account) => (
                   <tr key={account.id}>
@@ -94,9 +94,8 @@ export default async function BotAccountsPage() {
           </section>
 
           <section className="panel">
-            <div className="panel-header"><div className="panel-heading"><h2>Blocked channels</h2><p>Grouped by channel, most recently detected first. Expand for restriction details and retry options.</p></div><StatusPill tone={channelGroups.length === 0 ? "success" : "danger"}>{formatCount(channelGroups.length)} channels</StatusPill></div>
-            {blockedChannels.some((block) => block.reason?.startsWith("IRC NOTICE msg_banned:")) ? <p className="data-note padded">Twitch’s chat ban notices do not name who issued the ban. Last detected is when a bot received the restriction, not necessarily when the ban was issued.</p> : null}
-            {blockedChannels.length === 0 ? <EmptyState title="No blocked channels" description="Twitch has not reported a permanent channel restriction for any connected bot." /> : (
+            <div className="panel-header"><div className="panel-heading"><h2>Blocked channels</h2></div><StatusPill tone={channelGroups.length === 0 ? "success" : "danger"}>{formatCount(channelGroups.length)} channels</StatusPill></div>
+            {blockedChannels.length === 0 ? <EmptyState title="No blocked channels" /> : (
               <div className="blocked-channel-list">
                 {channelGroups.map((channel) => (
                   <details className="blocked-channel-group" key={channel.broadcasterUserId}>
@@ -130,7 +129,7 @@ export default async function BotAccountsPage() {
               </div>
             )}
           </section>
-          <p className="data-note">Retry only after confirming that Twitch or the broadcaster lifted the restriction. Join capacity is an operational limit, not permission to evade Twitch restrictions.</p>
+          <p className="data-note">Retry only after confirming that Twitch or the broadcaster lifted the restriction.</p>
         </>
       )}
     </>

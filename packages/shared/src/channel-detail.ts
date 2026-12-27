@@ -74,6 +74,7 @@ export type ChannelDirectoryEntry = {
   profileImageUrl: string | null;
   latestStreamId: string;
   latestTitle: string | null;
+  latestCategoryId: string | null;
   latestCategoryName: string | null;
   startedAt: string;
   endedAt: string | null;

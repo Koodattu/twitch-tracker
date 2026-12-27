@@ -52,6 +52,8 @@ the API is the enforcement point.
 
 - public product mode
 - public pages show Channel Analytics and limited Public Chatter Summaries
+- channel pages name the ten most active chatters by messages and by time in
+  chat over four weeks, leaving out hidden, opted-out and deleted people and bots
 - detailed chatter timelines and raw chat message history require Own Data View
   or admin authorization
 - technical retention controls must be enabled and public privacy, deletion, and
@@ -732,7 +734,16 @@ Public endpoints:
 - `GET /api/channels/:login/daily`
 - `GET /api/channels/:login/observations`
 - `GET /api/channels/:login/buckets`
+- `GET /api/channels/:login/insights`
+- `GET /api/insights`
+- `GET /api/categories/:categoryId`
+- `GET /api/categories/:categoryId/art?size=small|large`
 - `GET /api/chatters/:login`
+
+Insights cover the last 28 complete Finnish days (90 for a channel's own best
+hours). They are calculated once per Finnish day and kept in API memory, so the
+first request after a restart can answer 503 while they are prepared. Names,
+images and privacy state are read for every request.
 
 Stream and channel analytics endpoints are aggregate-first.
 Channel overview accepts optional `days=7|30|90` (default 30) and

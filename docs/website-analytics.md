@@ -14,8 +14,9 @@ polling add none. Only the following categories leave the browser.
 
 | Section | Category |
 | --- | --- |
-| Live streams, channel list, community map | `/`, `/channels`, `/communities` |
-| Channel overview, streams, public data | `/channels/:login`, `/channels/:login/streams`, `/channels/:login/data` |
+| Front page, live streams, channel list, community map | `/`, `/live`, `/channels`, `/communities` |
+| Games and analytics | `/games`, `/games/:id`, `/analytics` |
+| Channel | `/channels/:login` |
 | Stream overview and events | `/streams/:id`, `/streams/:id/events` |
 
 Login names and IDs are literal placeholders. Stream data includes private tabs and is excluded,

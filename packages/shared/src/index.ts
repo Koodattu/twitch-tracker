@@ -1,10 +1,15 @@
 export type * from "./stream-detail.js";
 export type * from "./channel-detail.js";
 export type * from "./community-map.js";
+export type * from "./insights.js";
 
 export const communityMapRecipe = "finnish-presence-v5";
 export const channelPeriodDays = [7, 30, 90] as const;
 export type ChannelPeriodDays = typeof channelPeriodDays[number];
+// Statistics cover whole weeks, so every weekday counts equally.
+export const insightDays = 28;
+export const channelSlotDays = 90;
+export const slotHours = 3;
 // Known Finnish-tagged channels are scanned every 15 minutes by default.
 // Two scan intervals allow for a missed observation without claiming an ending.
 export const recentObservationMinutes = 30;
@@ -41,6 +46,7 @@ export type LiveStreamSummary = {
   broadcasterDisplayName: string | null;
   broadcasterProfileImageUrl: string | null;
   title: string | null;
+  categoryId: string | null;
   categoryName: string | null;
   language: string | null;
   finnishMatchReason: "language" | "tag" | "manual";
@@ -61,6 +67,7 @@ export type RecentStreamSummary = {
   broadcasterDisplayName: string | null;
   broadcasterProfileImageUrl: string | null;
   title: string | null;
+  categoryId: string | null;
   categoryName: string | null;
   finnishMatchReason: "language" | "tag" | "manual";
   startedAt: string;

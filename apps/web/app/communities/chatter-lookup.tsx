@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { CommunityChatterActivity, CommunityMap } from "@twitch-tracker/shared";
 import { formatCount } from "../format";
+import { Avatar } from "../ui";
 import { channelName, communityColor, type MapNode } from "./map-data";
 
 export function ChatterLookup({ map, result, onResult, onSelect }: {
@@ -48,14 +49,13 @@ export function ChatterLookup({ map, result, onResult, onSelect }: {
       <div className="community-chatter-form"><input id="community-chatter-name" className="community-input" value={login} onChange={event => setLogin(event.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={26} placeholder="Twitch username" />
         <button className="button button-secondary" disabled={loading || login.trim() === ""}>{loading ? "Searching…" : "Highlight"}</button></div>
     </form>
-    <p>Channels with at least 3 captured messages or repeated chat presence in this map’s window. Only observations linked reliably to this account are used. They do not prove viewing or preferences.</p>
     {error != null && <p role="alert">{error}</p>}
     {result != null && <>
       <div className="community-list-heading" role="status"><strong>{result.displayName ?? result.login}</strong><span>{result.channels.length} {result.channels.length === 1 ? "channel" : "channels"}</span></div>
-      {result.channels.length === 0 ? <p>No qualifying chat activity was recorded in channels on this map. That does not mean they did not watch.</p> : <ul className="community-channel-list">{result.channels.map(channel => {
+      {result.channels.length === 0 ? <p>No regular chat activity in channels on this map.</p> : <ul className="community-channel-list">{result.channels.map(channel => {
         const node = nodes.get(channel.channelId);
         if (node == null) return null;
-        return <li key={channel.channelId}><button onClick={() => onSelect(node)}><span className="community-color" style={{ background: communityColor(node.community) }} /><span>{channelName(node)}
+        return <li key={channel.channelId}><button onClick={() => onSelect(node)}><span className="community-color" style={{ background: communityColor(node.community) }} /><Avatar name={channelName(node)} src={node.profileImageUrl} size="small" /><span>{channelName(node)}
           <small>{channel.messages > 0 ? `${formatCount(channel.messages)} ${channel.messages === 1 ? "message" : "messages"} · ${channel.messageDays} chat ${channel.messageDays === 1 ? "day" : "days"}` : "No captured messages"}{channel.presenceDays > 0 ? ` · presence on ${channel.presenceDays} days` : ""}</small>
         </span></button></li>;
       })}</ul>}

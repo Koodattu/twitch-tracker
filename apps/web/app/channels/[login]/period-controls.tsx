@@ -20,7 +20,7 @@ export function PeriodControls({ pathname, fromDay, toDay, today }: {
       <span className="channel-period-range">{formatDay(fromDay)} to {formatDay(toDay)}</span>
       {toDay < today ? <><Link className="icon-link" href={href({ ...view, end: next, day: undefined })} aria-label={`Next ${view.days} days`} prefetch={false} scroll={false}>›</Link><Link className="text-link" href={href({ ...view, end: undefined, day: undefined })} prefetch={false} scroll={false}>Latest</Link></> : <span className="icon-link" aria-disabled="true" aria-label={`Next ${view.days} days`} role="link">›</span>}
     </nav>
-    <details className="channel-period-date"><summary className="text-link">Choose end date</summary><form action={pathname}>
+    <details className="channel-period-date"><summary className="text-link">Pick a date</summary><form action={pathname}>
       <input type="hidden" name="days" value={view.days} /><input type="hidden" name="measure" value={view.measure} />
       <label>Period ending<input name="end" type="date" defaultValue={toDay} key={toDay} min={earliestChannelPeriodEnd} max={today} required /></label>
       <button className="button button-secondary" type="submit">Apply date</button>

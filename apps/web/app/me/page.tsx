@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getApiBaseUrl, getApiData, getAuthenticatedApiInit, getViewer } from "../api-client";
 import { ConfirmSubmitButton } from "../confirm-submit-button";
-import { formatCount, formatDateTime, formatStatus } from "../format";
+import { formatCount, formatDateTime, formatRelativeTime, formatStatus } from "../format";
 import { Avatar, EmptyState, MetricCard, StatusPill } from "../ui";
 import { RetryButton } from "../retry-button";
 
@@ -84,8 +84,8 @@ export default async function MePage({ searchParams }: { searchParams: Promise<{
   return (
     <>
       <section className="page-title">
-        <h1>{me?.user == null ? "My data" : "Your activity"}</h1>
-        {me?.user == null ? <p>Sign in to review your captured messages and manage your privacy settings.</p>
+        <h1>{me?.user == null ? "Your Twitch data" : "My activity"}</h1>
+        {me?.user == null ? <p>Log in to see your messages, hide your profile or opt out of tracking.</p>
           : <a className="text-link" href="#privacy">Privacy controls and requests</a>}
       </section>
 
@@ -93,7 +93,7 @@ export default async function MePage({ searchParams }: { searchParams: Promise<{
       <PrivacyNotice status={query.privacy} />
 
       {me == null ? (
-        <section className="panel"><EmptyState title="Account service unavailable" description="Your account and privacy settings could not be loaded. Try again to reconnect." action={<RetryButton />} /></section>
+        <section className="panel"><EmptyState title="Your account could not be loaded" action={<RetryButton />} /></section>
       ) : me.user == null ? (
         <section className="panel login-panel">
           <p>Twitch confirms your identity. We don’t ask for your email or password.</p>
@@ -109,33 +109,29 @@ export default async function MePage({ searchParams }: { searchParams: Promise<{
             <div className="profile-card">
               <Avatar name={me.user.displayName ?? me.user.login} src={me.user.profileImageUrl} size="large" />
               <div className="profile-copy">
-                <div className="page-actions"><StatusPill tone="success">Connected</StatusPill>{me.user.isAdmin ? <StatusPill tone="accent">Administrator</StatusPill> : null}</div>
+                <div className="page-actions">{me.user.isAdmin ? <StatusPill tone="accent">Administrator</StatusPill> : null}</div>
                 <h2>{me.user.displayName ?? me.user.login}</h2>
                 <p>@{me.user.login}{me.user.isAdmin ? ` · ${formatStatus(me.mode)} mode` : ""}</p>
-              </div>
-              <div className="profile-actions">
-                {me.user.isAdmin ? <Link className="button" href="/internal/messages">Open message archive</Link> : null}
-                <form action="/api/auth/logout" method="post"><button className="button button-secondary" type="submit">Log out</button></form>
               </div>
             </div>
           </section>
 
           {ownData == null ? null : <section className="stat-row" aria-label="Own activity summary">
-            <MetricCard label="Messages captured" value={formatCount(ownData?.summary.messageCount)} detail={ownData?.summary.firstMessageAt == null ? "No retained first message" : `Since ${formatDateTime(ownData.summary.firstMessageAt)}`} />
+            <MetricCard label="Messages" value={formatCount(ownData?.summary.messageCount)} detail={ownData?.summary.firstMessageAt == null ? undefined : `Since ${formatDateTime(ownData.summary.firstMessageAt)}`} />
             <MetricCard label="Channels active" value={formatCount(ownData?.summary.channelCount)} />
             <MetricCard
               label="Last message"
-              value={ownData?.summary.lastMessageAt == null ? "—" : "Recorded"}
-              detail={ownData?.summary.lastMessageAt == null ? undefined : formatDateTime(ownData.summary.lastMessageAt)}
+              value={formatRelativeTime(ownData.summary.lastMessageAt)}
+              detail={ownData.summary.lastMessageAt == null ? undefined : formatDateTime(ownData.summary.lastMessageAt)}
             />
           </section>}
 
           <section className="panel">
-            <div className="panel-header"><div className="panel-heading"><h2>Your recent messages</h2><p>Newest retained messages first</p></div><StatusPill tone={ownData == null ? "danger" : "accent"}>{ownData == null ? "Unavailable" : `${ownData.recentMessages.length} loaded`}</StatusPill></div>
+            <div className="panel-header"><div className="panel-heading"><h2>Recent messages</h2></div></div>
             {ownData == null ? (
-              <EmptyState title="Activity unavailable" description="Your session is valid, but activity data could not be loaded." action={<RetryButton />} />
+              <EmptyState title="Your messages could not be loaded" action={<RetryButton />} />
             ) : ownData.recentMessages.length === 0 ? (
-              <EmptyState title="No messages connected yet" description="The tracker has no retained chat messages associated with this Twitch identity." />
+              <EmptyState title="No messages yet" />
             ) : (
               <div className="message-list">
                 {ownData.recentMessages.map((message) => (
@@ -143,7 +139,7 @@ export default async function MePage({ searchParams }: { searchParams: Promise<{
                     <div className="message-meta">
                       <strong>{message.broadcasterLogin == null ? "Unknown channel" : <Link prefetch={false} href={`/channels/${message.broadcasterLogin}`}>{message.broadcasterDisplayName ?? message.broadcasterLogin}</Link>}</strong>
                       <span>{formatDateTime(message.receivedAt)}</span>
-                      {message.twitchStreamId == null ? <span>No linked stream</span> : <Link prefetch={false} href={`/streams/${message.twitchStreamId}`}>Open stream session</Link>}
+                      {message.twitchStreamId == null ? null : <Link prefetch={false} href={`/streams/${message.twitchStreamId}`}>Open stream</Link>}
                     </div>
                     <p className="message-body">{message.rawText ?? "Message text has been redacted."}</p>
                   </article>
@@ -158,7 +154,7 @@ export default async function MePage({ searchParams }: { searchParams: Promise<{
               <StatusPill tone={privacyData == null ? "danger" : privacyData.state.trackingOptedOut ? "warning" : "success"}>{privacyData == null ? "Unavailable" : privacyData.state.trackingOptedOut ? "Tracking opted out" : "Tracking allowed"}</StatusPill>
             </div>
             {privacyData == null ? (
-              <EmptyState title="Privacy controls unavailable" description="Privacy state could not be loaded for this session." action={<RetryButton />} />
+              <EmptyState title="Privacy controls could not be loaded" action={<RetryButton />} />
             ) : (
               <>
                 <div className="table-scroll" role="region" aria-label="Current privacy settings" tabIndex={0}>
@@ -180,11 +176,11 @@ export default async function MePage({ searchParams }: { searchParams: Promise<{
           </section>
 
           <section className="panel">
-            <div className="panel-header"><div className="panel-heading"><h2>Privacy requests</h2><p>Your latest requests and their status</p></div></div>
+            <div className="panel-header"><div className="panel-heading"><h2>Privacy requests</h2></div></div>
             {privacyData == null ? (
-              <EmptyState title="Privacy requests unavailable" description="Request history could not be loaded for this session." />
+              <EmptyState title="Privacy requests could not be loaded" />
             ) : privacyData.requests.length === 0 ? (
-              <EmptyState title="No privacy requests" description="Requests you make will appear here." />
+              <EmptyState title="No privacy requests" />
             ) : (
               <div className="table-scroll" role="region" aria-label="Privacy request history" tabIndex={0}>
                 <table className="table table-compact">
@@ -194,8 +190,6 @@ export default async function MePage({ searchParams }: { searchParams: Promise<{
               </div>
             )}
           </section>
-
-          {me.user.isAdmin ? <p className="data-note">Admin access is enforced by the API in every deployment mode. Twitch user ID: {me.user.twitchUserId}.</p> : null}
         </>
       )}
     </>

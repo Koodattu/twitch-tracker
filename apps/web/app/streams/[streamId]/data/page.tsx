@@ -34,10 +34,9 @@ export default async function StreamDataPage({ params, searchParams }: { params:
       .map(([key, label]) => <Link href={`${pathname}?${new URLSearchParams({ ...inspection, view: key })}`} key={key} prefetch={false} aria-current={view === key ? "page" : undefined}>{label}</Link>)}
     </nav>
     <section className="panel">
-      <div className="panel-header"><div className="panel-heading"><h2>{views[view]}</h2><p>Newest observations first</p></div>{privateData ? <StatusPill tone="accent">Private detail</StatusPill> : null}</div>
+      <div className="panel-header"><div className="panel-heading"><h2>{views[view]}</h2></div>{privateData ? <StatusPill tone="accent">Private detail</StatusPill> : null}</div>
       {privateData && !stream?.canInspectRaw ? <DetailUnavailable privateData /> : <DataTable streamId={streamId} view={view} page={page} pathname={pathname} inspection={inspection} />}
     </section>
-    {privateData ? <p className="data-note">Membership and presence observations describe chat-room activity. They do not establish who watched the stream or for how long.</p> : null}
   </>;
 }
 

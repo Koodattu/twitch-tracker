@@ -36,8 +36,8 @@ export default async function IngestionPage() {
           </section>
 
           <section className="panel">
-            <div className="panel-header"><div className="panel-heading"><h2>Worker heartbeats</h2><p>Latest known loop state</p></div><StatusPill>{status.workerHeartbeats.length} loops</StatusPill></div>
-            {status.workerHeartbeats.length === 0 ? <EmptyState title="No worker heartbeats" description="No loop heartbeat has been recorded." /> : (
+            <div className="panel-header"><div className="panel-heading"><h2>Worker heartbeats</h2></div><StatusPill>{status.workerHeartbeats.length} loops</StatusPill></div>
+            {status.workerHeartbeats.length === 0 ? <EmptyState title="No worker heartbeats" /> : (
               <div className="table-scroll" role="region" aria-label="Worker heartbeats" tabIndex={0}><table className="table table-compact"><thead><tr><th scope="col">Worker</th><th scope="col">Loop</th><th scope="col">Status</th><th scope="col">Last heartbeat</th></tr></thead><tbody>
                 {status.workerHeartbeats.map((heartbeat) => <tr key={`${heartbeat.workerName}:${heartbeat.loopName}`}><td><strong>{heartbeat.workerName}</strong></td><td>{formatStatus(heartbeat.loopName)}</td><td><StatusPill tone={heartbeat.status === "healthy" || heartbeat.status === "running" ? "success" : "warning"}>{formatStatus(heartbeat.status)}</StatusPill></td><td className="time-cell">{formatDateTime(heartbeat.lastHeartbeatAt)}</td></tr>)}
               </tbody></table></div>
@@ -46,8 +46,8 @@ export default async function IngestionPage() {
 
           {communityStatus != null && <CommunityBuild initialStatus={communityStatus} />}
           <section className="panel">
-            <div className="panel-header"><div className="panel-heading"><h2>Recent ingestion runs</h2><p>Newest scheduled work first</p></div><StatusPill>{status.recentRuns.length} loaded</StatusPill></div>
-            {status.recentRuns.length === 0 ? <EmptyState title="No ingestion runs" description="No recurring worker run has been stored." /> : (
+            <div className="panel-header"><div className="panel-heading"><h2>Recent ingestion runs</h2></div><StatusPill>{status.recentRuns.length} loaded</StatusPill></div>
+            {status.recentRuns.length === 0 ? <EmptyState title="No ingestion runs" /> : (
               <div className="table-scroll" role="region" aria-label="Recent ingestion runs" tabIndex={0}><table className="table table-compact"><thead><tr><th scope="col">Job</th><th scope="col">Status</th><th scope="col">Started</th><th scope="col">Finished</th></tr></thead><tbody>
                 {status.recentRuns.map((run, index) => <tr key={`${run.jobType}-${run.startedAt}-${index}`}><td><strong>{formatStatus(run.jobType)}</strong></td><td><StatusPill tone={run.status === "succeeded" || run.status === "completed" ? "success" : run.status === "running" ? "accent" : "warning"}>{formatStatus(run.status)}</StatusPill></td><td className="time-cell">{formatDateTime(run.startedAt)}</td><td className="time-cell">{formatDateTime(run.finishedAt)}</td></tr>)}
               </tbody></table></div>
@@ -55,8 +55,8 @@ export default async function IngestionPage() {
           </section>
 
           <section className="panel">
-            <div className="panel-header"><div className="panel-heading"><h2>EventSub subscriptions</h2><p>Requested and current subscription states</p></div></div>
-            {status.eventSubSubscriptions.length === 0 ? <EmptyState title="No EventSub state" description="No subscription state has been recorded." /> : (
+            <div className="panel-header"><div className="panel-heading"><h2>EventSub subscriptions</h2></div></div>
+            {status.eventSubSubscriptions.length === 0 ? <EmptyState title="No EventSub subscriptions" /> : (
               <div className="table-scroll" role="region" aria-label="EventSub subscription states" tabIndex={0}><table className="table table-compact"><thead><tr><th scope="col">Desired</th><th scope="col">Status</th><th className="number-cell" scope="col">Count</th></tr></thead><tbody>
                 {status.eventSubSubscriptions.map((subscription) => <tr key={`${subscription.desired}:${subscription.status}`}><td><StatusPill tone={subscription.desired ? "accent" : "neutral"}>{subscription.desired ? "Yes" : "No"}</StatusPill></td><td><StatusPill tone={subscription.status === "enabled" ? "success" : "neutral"}>{formatStatus(subscription.status)}</StatusPill></td><td className="number-cell">{formatCount(subscription.count)}</td></tr>)}
               </tbody></table></div>

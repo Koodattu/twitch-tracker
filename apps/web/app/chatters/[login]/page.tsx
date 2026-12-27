@@ -97,11 +97,10 @@ export default async function ChatterPage({ params }: { params: Promise<{ login:
           </div>
           <StatusPill tone={profile == null ? "neutral" : viewer?.user?.isAdmin ? "accent" : "warning"}>{detailLabel}</StatusPill>
         </div>
-        <p>Captured chat-room activity associated with this Twitch identity. Presence signals are evidence from chat, never proof of stream viewership.</p>
       </section>
 
       {summary == null || (summary.detailAvailable && profile == null) ? (
-        <section className="panel"><EmptyState title="Chatter data unavailable" description="Try loading this activity again." action={<RetryButton />} /></section>
+        <section className="panel"><EmptyState title="This chatter could not be loaded" action={<RetryButton />} /></section>
       ) : profile == null ? (
         <section className="panel">
           <div className="panel-header"><div className="panel-heading"><h2>Detailed activity is private</h2></div><StatusPill>Restricted</StatusPill></div>
@@ -128,9 +127,9 @@ export default async function ChatterPage({ params }: { params: Promise<{ login:
           </section>
 
           <section className="panel">
-            <div className="panel-header"><div className="panel-heading"><h2>Recent messages</h2><p>Newest captured messages first</p></div><StatusPill tone="accent">{profile.recentMessages.length} loaded</StatusPill></div>
+            <div className="panel-header"><div className="panel-heading"><h2>Recent messages</h2></div><StatusPill tone="accent">{profile.recentMessages.length} loaded</StatusPill></div>
             {profile.recentMessages.length === 0 ? (
-              <EmptyState title="No messages captured" description="No retained chat messages are connected to this chatter." />
+              <EmptyState title="No messages" />
             ) : (
               <div className="message-list">
                 {profile.recentMessages.map((message) => (
@@ -148,9 +147,8 @@ export default async function ChatterPage({ params }: { params: Promise<{ login:
           </section>
 
           <section className="panel" id="presence">
-            <div className="panel-header"><div className="panel-heading"><h2>Chat presence by channel</h2><p>Each JOIN or PART counts as one appearance signal. Time is chat presence, not verified viewing.</p></div></div>
-            <p className="data-note">Duration totals include processed streams older than seven days. Hours are estimated when events or connection records are missing. Recent signals are included in appearances.</p>
-            {profile.membershipTotals.length === 0 ? <EmptyState title="No membership totals" description="No retained membership signals are connected to this chatter." /> : (
+            <div className="panel-header"><div className="panel-heading"><h2>Time in chat by channel</h2></div></div>
+            {profile.membershipTotals.length === 0 ? <EmptyState title="No time in chat recorded" /> : (
               <div className="table-scroll" role="region" aria-label="Chat presence totals by channel" tabIndex={0}>
                 <table className="table">
                   <thead><tr><th scope="col">Channel</th><th className="number-cell" scope="col">Appearances</th><th className="number-cell" scope="col">Matched hours</th><th className="number-cell" scope="col">Estimated hours</th></tr></thead>
@@ -166,9 +164,9 @@ export default async function ChatterPage({ params }: { params: Promise<{ login:
           </section>
 
           <section className="panel" id="signals">
-            <div className="panel-header"><div className="panel-heading"><h2>Recent presence and membership</h2><p>Detailed membership signals are kept for seven days after a stream ends. Older signals become daily summaries.</p></div><StatusPill>{profile.presenceObservations.length + profile.membershipEvents.length} signals</StatusPill></div>
+            <div className="panel-header"><div className="panel-heading"><h2>Recent presence and membership</h2></div><StatusPill>{profile.presenceObservations.length + profile.membershipEvents.length} signals</StatusPill></div>
             {profile.presenceObservations.length === 0 && profile.membershipEvents.length === 0 ? (
-              <EmptyState title="No presence evidence" description="No retained membership or presence observations are connected to this chatter." />
+              <EmptyState title="No recent presence" />
             ) : (
               <div className="table-scroll" role="region" aria-label="Chatter presence and membership evidence" tabIndex={0}>
                 <table className="table">
@@ -196,7 +194,6 @@ export default async function ChatterPage({ params }: { params: Promise<{ login:
             )}
           </section>
 
-          <p className="data-note">Detailed rows are bounded and subject to retention, redaction, deletion, and tracking opt-out controls. An absent row does not prove an absent chat visit.</p>
         </>
       )}
     </>

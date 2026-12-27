@@ -3,7 +3,7 @@ import type { ChannelSession } from "@twitch-tracker/shared";
 import { formatCount, formatDateTime, formatDuration, formatRelativeTime } from "../../format";
 import { StreamStatusBadge } from "../../stream-status-badge";
 import { channelStreamHref } from "../../channel-return";
-import { CategoryArt } from "./category-art";
+import { CategoryArt } from "../../category-art";
 
 export function ChannelSessionList({ sessions, returnTo }: { sessions: ChannelSession[]; returnTo: string }) {
   const now = new Date();
@@ -13,7 +13,7 @@ export function ChannelSessionList({ sessions, returnTo }: { sessions: ChannelSe
       <CategoryArt id={session.latestCategoryId} />
       <div className="live-copy">
         <Link className="recent-stream-title row-link" href={channelStreamHref(session.twitchStreamId, returnTo)} prefetch={false}>{session.latestTitle ?? "Untitled stream"}</Link>
-        <span className="muted">{session.latestCategoryName ?? "Category unavailable"}</span>
+        {session.latestCategoryName == null ? null : <span className="muted">{session.latestCategoryName}</span>}
       </div>
       <time dateTime={session.startedAt}>{formatDateTime(session.startedAt)}</time>
       <div className="channel-session-viewers">

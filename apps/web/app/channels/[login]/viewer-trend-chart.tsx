@@ -18,7 +18,6 @@ export function ViewerTrendChart({ overview, login }: { overview: ChannelOvervie
   const [showFigures, setShowFigures] = useState(false);
   const [width, setWidth] = useState(1000);
   const [hoverDay, setHoverDay] = useState<string | null>(null);
-  const [share, setShare] = useState<{ url: string; copied: boolean } | null>(null);
   const chartRef = useRef<HTMLDivElement>(null);
   const pathname = `/channels/${encodeURIComponent(login)}`;
   const dayCount = Math.round((Date.parse(overview.toDay) - Date.parse(overview.fromDay)) / 86_400_000) + 1;
@@ -49,7 +48,6 @@ export function ViewerTrendChart({ overview, login }: { overview: ChannelOvervie
   }, [hasValues]);
   function update(next: ChannelView, replace = false) {
     setHoverDay(null);
-    setShare(null);
     const href = `${pathname}?${channelViewQuery(next)}`;
     if (replace) window.history.replaceState(null, "", href);
     else window.history.pushState(null, "", href);
@@ -58,12 +56,7 @@ export function ViewerTrendChart({ overview, login }: { overview: ChannelOvervie
     update({ ...view, end: overview.toDay, day }, replace);
   }
   function streamHref(day: string) {
-    return `${pathname}/streams?${channelViewQuery({ ...view, end: overview.toDay, day })}`;
-  }
-  async function copyLink() {
-    const url = `${window.location.origin}${pathname}?${channelViewQuery({ ...view, end: overview.toDay, day: selectedDay })}`;
-    try { await navigator.clipboard.writeText(url); setShare({ url, copied: true }); }
-    catch { setShare({ url, copied: false }); }
+    return `${pathname}?${channelViewQuery({ ...view, end: overview.toDay, day, streams: day })}#streams`;
   }
   const peakDay = overview.daily.filter((day) => day.viewerCountMax != null).sort((a, b) => b.viewerCountMax! - a.viewerCountMax!)[0];
   function focusDay(day: string, nextMode: "viewers" | "messages") {
@@ -81,19 +74,19 @@ export function ViewerTrendChart({ overview, login }: { overview: ChannelOvervie
     return <rect className={className} x={x(index) - barWidth / 2} y={top} width={barWidth} height={y(0) - top} rx={Math.min(3, barWidth / 3)} />;
   }
   return <section className="panel channel-audience">
-      <div className="panel-header"><div className="panel-heading"><h2>{mode === "viewers" ? "Audience over time" : "Chat over time"}</h2></div>
+      <div className="panel-header"><div className="panel-heading"><h2>{mode === "viewers" ? "Viewers by day" : "Chat by day"}</h2></div>
         <div className="segmented" role="group" aria-label="Chart measure">
           <button type="button" aria-pressed={mode === "viewers"} onClick={() => update({ ...view, measure: "viewers" })}>Viewers</button>
           <button type="button" aria-pressed={mode === "messages"} onClick={() => update({ ...view, measure: "messages" })}>Messages</button>
         </div>
       </div>
-      {!hasValues ? <EmptyState title={mode === "viewers" ? "No viewer observations in this period" : "No chat activity recorded in this period"} description="Try another period or explore the daily figures and stream history." /> : <figure className="chart-figure">
+      {!hasValues ? <EmptyState title={mode === "viewers" ? "No streams in this period" : "No chat messages in this period"} /> : <figure className="chart-figure">
         <div className="channel-chart-head">
-          <div className="channel-chart-values"><strong>{formatDay(selected.day)}</strong>{selected.activity == null ? <span>No observations</span> : <>
-            {mode === "viewers" ? <><span><b>{formatCount(selected.activity.viewerCountAvg)}</b> average</span><span><b>{formatCount(selected.activity.viewerCountMax)}</b> peak</span></> : <span><b>{formatCount(selected.activity.messageCount)}</b> messages captured</span>}
+          <div className="channel-chart-values"><strong>{formatDay(selected.day)}</strong>{selected.activity == null ? <span>No stream</span> : <>
+            {mode === "viewers" ? <><span><b>{formatCount(selected.activity.viewerCountAvg)}</b> average</span><span><b>{formatCount(selected.activity.viewerCountMax)}</b> peak</span></> : <span><b>{formatCount(selected.activity.messageCount)}</b> messages</span>}
             <span><b>{formatDuration(selected.activity.liveSeconds)}</b> streamed</span>
           </>}</div>
-          <div className="channel-chart-legend" aria-hidden="true">{mode === "viewers" ? <><span><i className="chart-bar-viewers" />Average viewers</span><span><i className="chart-bar-peak" />Peak viewers</span></> : <span><i className="chart-bar-messages" />Messages captured</span>}</div>
+          <div className="channel-chart-legend" aria-hidden="true">{mode === "viewers" ? <><span><i className="chart-bar-viewers" />Average viewers</span><span><i className="chart-bar-peak" />Peak viewers</span></> : <span><i className="chart-bar-messages" />Messages</span>}</div>
         </div>
         <div className="chart-wrap" ref={chartRef} tabIndex={-1}>
           <svg className="line-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Daily ${mode} from ${overview.fromDay} to ${overview.toDay}. Use the day slider or daily figures to inspect values.`}
@@ -113,16 +106,13 @@ export function ViewerTrendChart({ overview, login }: { overview: ChannelOvervie
         <div className="channel-chart-inspector">
           <label className="sr-only" htmlFor="channel-chart-day">Inspect a day</label>
           <input id="channel-chart-day" className="sr-only" type="range" min={0} max={dayCount - 1} value={selectedIndex} onChange={(event) => selectDay(days[Number(event.target.value)]!.day, true)} aria-valuetext={`${selected.day}: ${formatCount(getValue(selected.activity), "no observed")} ${mode === "viewers" ? "average viewers" : "messages"}`} />
-          <div className="channel-chart-actions"><Link href={streamHref(selected.day)} prefetch={false}>Streams on {formatDay(selected.day)}</Link>{peakDay == null ? null : <button type="button" onClick={() => focusDay(peakDay.day, "viewers")}>Peak audience: {formatCount(peakDay.viewerCountMax)}, {formatDay(peakDay.day)}</button>}
-            <button type="button" onClick={copyLink}>Copy view link</button></div>
-          {share == null ? null : <div className="channel-share-result" role="status">{share.copied ? "View link copied. It includes the period, measure and selected day." : <label>Copy this view link<input readOnly value={share.url} onFocus={(event) => event.currentTarget.select()} /></label>}</div>}
+          <div className="channel-chart-actions"><Link href={streamHref(selected.day)} prefetch={false}>Streams on {formatDay(selected.day)}</Link>{peakDay == null ? null : <button type="button" onClick={() => focusDay(peakDay.day, "viewers")}>Peak audience: {formatCount(peakDay.viewerCountMax)}, {formatDay(peakDay.day)}</button>}</div>
         </div>
       </figure>}
       <details className="channel-daily" onToggle={event => setShowFigures(event.currentTarget.open)}><summary>Daily figures</summary>
-        <p className="channel-caption">A dash means no observation. Zero messages means none were captured, not that nobody was chatting.</p>
         {showFigures ? <div className="table-scroll" role="region" aria-label="Daily chart figures" tabIndex={0}><table className="table table-compact">
           <caption className="sr-only">Channel figures from {overview.fromDay} to {overview.toDay}</caption>
-          <thead><tr><th scope="col">Day</th><th className="number-cell" scope="col">Avg viewers</th><th className="number-cell" scope="col">Peak viewers</th><th className="number-cell" scope="col">Stream time</th><th className="number-cell" scope="col">Streams started</th><th className="number-cell" scope="col">Messages captured</th></tr></thead>
+          <thead><tr><th scope="col">Day</th><th className="number-cell" scope="col">Average viewers</th><th className="number-cell" scope="col">Peak viewers</th><th className="number-cell" scope="col">Stream time</th><th className="number-cell" scope="col">Streams started</th><th className="number-cell" scope="col">Messages</th></tr></thead>
           <tbody>{[...days].reverse().map(({ day, activity }) => <tr key={day} aria-current={day === selectedDay ? "date" : undefined}><th scope="row"><Link href={streamHref(day)} prefetch={false}>{formatDay(day)}</Link></th><td className="number-cell">{formatCount(activity?.viewerCountAvg)}</td><td className="number-cell">{formatCount(activity?.viewerCountMax)}</td><td className="number-cell">{activity == null ? "—" : formatDuration(activity.liveSeconds)}</td><td className="number-cell">{formatCount(activity?.streamCount)}</td><td className="number-cell">{formatCount(activity?.messageCount)}</td></tr>)}</tbody>
         </table></div> : null}
       </details>

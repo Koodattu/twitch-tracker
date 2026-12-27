@@ -1,6 +1,9 @@
 import { addDays, channelPeriodDays, earliestChannelPeriodEnd, isChannelDay, type ChannelPeriodDays } from "@twitch-tracker/shared";
 
-export type ChannelView = { days: ChannelPeriodDays; end: string | undefined; measure: "viewers" | "messages"; day: string | undefined };
+export type ChannelView = { days: ChannelPeriodDays; end: string | undefined; measure: "viewers" | "messages"; day: string | undefined;
+  /** Day that the stream history is limited to. Unlike the chart's day, it can be outside the period. */
+  streams: string | undefined;
+};
 export type ChannelSearch = Record<string, string | string[] | undefined>;
 
 export function channelSearchParams(search: Pick<URLSearchParams, "keys" | "getAll">): ChannelSearch {
@@ -18,9 +21,9 @@ export function readChannelView(search: ChannelSearch, today: string): ChannelVi
   const fromDay = addDays(toDay, 1 - days);
   const day = isChannelDay(search.day, today) && search.day >= fromDay && search.day <= toDay ? search.day : undefined;
   return {
-    days, end, day, measure: search.measure === "messages" ? "messages" : "viewers",
+    days, end, day, streams: isChannelDay(search.streams, today) ? search.streams : undefined, measure: search.measure === "messages" ? "messages" : "viewers",
     invalid: (search.days != null && !validDays) || (search.end != null && end == null)
-      || (search.day != null && day == null) || (search.measure != null && search.measure !== "viewers" && search.measure !== "messages")
+      || (search.day != null && day == null) || (search.streams != null && !isChannelDay(search.streams, today)) || (search.measure != null && search.measure !== "viewers" && search.measure !== "messages")
   };
 }
 
@@ -30,5 +33,6 @@ export function channelViewQuery(view: ChannelView) {
   if (view.end != null) query.set("end", view.end);
   if (view.measure !== "viewers") query.set("measure", view.measure);
   if (view.day != null) query.set("day", view.day);
+  if (view.streams != null) query.set("streams", view.streams);
   return query.toString();
 }

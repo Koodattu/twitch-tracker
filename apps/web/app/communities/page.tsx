@@ -14,7 +14,7 @@ export default async function CommunitiesPage() {
     getViewer()
   ]);
   return <section className="community-stage" aria-label="Chat communities">
-    {map == null ? <div className="community-empty community-glass"><h1>Chat communities</h1><EmptyState title="Community map unavailable" description="The map could not be loaded. Try again to reconnect." action={<RetryButton />} /></div>
+    {map == null ? <div className="community-empty community-glass"><h1>Chat communities</h1><EmptyState title="The map could not be loaded" action={<RetryButton />} /></div>
       : <CommunityExplorer packed={packCommunityMap(map)} canLookupChatter={viewer?.user?.isAdmin === true} />}
   </section>;
 }

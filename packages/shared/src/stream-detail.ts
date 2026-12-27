@@ -4,6 +4,7 @@ export type StreamSessionDetail = {
   broadcasterDisplayName: string | null;
   broadcasterProfileImageUrl: string | null;
   latestTitle: string | null;
+  latestCategoryId: string | null;
   latestCategoryName: string | null;
   startedAt: string;
   endedAt: string | null;

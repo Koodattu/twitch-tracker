@@ -4,7 +4,7 @@ import { memo, startTransition, useCallback, useEffect, useMemo, useOptimistic, 
 import { useSearchParams } from "next/navigation";
 import { communityNodeRadius, type CommunityMap, type CommunityChatterActivity } from "@twitch-tracker/shared";
 import { formatCount, formatDateTime, formatDay } from "../format";
-import { EmptyState } from "../ui";
+import { Avatar, EmptyState } from "../ui";
 import { channelView, fitCommunityView, locateChannel, transformCamera, type MapView } from "./map-camera";
 import { layoutMapLabels, visibleMapLabels } from "./map-labels";
 import { summarizeCommunityCategories } from "./map-categories";
@@ -369,7 +369,7 @@ export function CommunityExplorer({ packed, canLookupChatter = false }: { packed
       <p>{formatCount(visibleMap.graph.nodes.length)} of {formatCount(map.graph.nodes.length)} channels shown <span>·</span> {formatCount(communities.length)} {communities.length === 1 ? "community" : "communities"}</p></div>
     <div className="community-date"><strong>{reportingDays}-day map</strong><span>Updated {formatDateTime(map.generatedAt)}</span></div>
 
-    {map.graph.nodes.length === 0 ? <div className="community-empty community-glass"><EmptyState title="Not enough recorded chat activity" description="No channels meet the activity threshold for this reporting window yet." /></div> :
+    {map.graph.nodes.length === 0 ? <div className="community-empty community-glass"><EmptyState title="Not enough chat activity yet" /></div> :
       <section className="community-search community-glass" aria-label="Find a channel">
         <div className="community-search-bar"><span aria-hidden="true">⌕</span>
           <input ref={search} id="community-search" type="search" placeholder="Find on the map…" aria-label="Search channels" value={query}
@@ -396,10 +396,8 @@ export function CommunityExplorer({ packed, canLookupChatter = false }: { packed
           }}>Find a chatter</button>}</div>
         {optionsOpen && <section id="community-options" className="community-options" aria-label="Map options">
           <label><input type="checkbox" checked={showConnections} onChange={event => setShowConnections(event.target.checked)} />Show connection lines</label>
-          <label><input type="checkbox" checked={showAreas} onChange={event => setShowAreas(event.target.checked)} />Show community category areas</label>
-          <p>Circles mark compact, well-connected cores, leaving out sparse channels and distant branches. Labels describe recorded streaming categories in these cores, not why people watch.</p>
-          {sparseCount > 0 && <label><input type="checkbox" checked={hideSparse} onChange={event => setHideSparse(event.target.checked)} />Hide sparse channels ({formatCount(sparseCount)})</label>}
-          {sparseCount > 0 && <p>Sparse means one or two connections on this map. These channels still belong to communities. Searches, chosen communities and connections to the selected channel stay visible.</p>}
+          <label><input type="checkbox" checked={showAreas} onChange={event => setShowAreas(event.target.checked)} />Show what each community streams</label>
+          {sparseCount > 0 && <label><input type="checkbox" checked={hideSparse} onChange={event => setHideSparse(event.target.checked)} />Hide channels with 1 or 2 connections ({formatCount(sparseCount)})</label>}
         {unconnectedCount > 0 && <label><input type="checkbox" checked={hideUnconnected}
           onChange={(event) => {
             setView(view);
@@ -438,16 +436,16 @@ export function CommunityExplorer({ packed, canLookupChatter = false }: { packed
             <option value="ungrouped">No connections ({unconnectedCount})</option>
           </select>
           <div className="community-list-heading"><span aria-live="polite">{formatCount(matches.length)} {matches.length === 1 ? "channel" : "channels"}</span><span>People</span></div>
-          {matches.length === 0 ? <p className="community-no-results">No matching channels. Try another name or community. Some channels may not have enough recorded chat activity yet.</p> :
+          {matches.length === 0 ? <p className="community-no-results">No matching channels. Try another name or community.</p> :
             <ul className="community-channel-list">{matches.slice(page * 8, page * 8 + 8).map((node) => <li key={node.id}><button onClick={() => select(node, "search")} aria-pressed={selected === node.id}>
-              <span className="community-color" style={{ background: color(node.community) }} /><span>{name(node)}</span><small>{formatCount(participants(node))}</small>
+              <span className="community-color" style={{ background: color(node.community) }} /><Avatar name={name(node)} src={node.profileImageUrl} size="small" /><span>{name(node)}</span><small>{formatCount(participants(node))}</small>
             </button></li>)}</ul>}
           {matches.length > 8 && <div className="community-pagination"><button disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button><span>{page + 1} / {Math.ceil(matches.length / 8)}</span>
             <button disabled={(page + 1) * 8 >= matches.length} onClick={() => setPage(page + 1)}>Next</button></div>}
         </div>}
       </section>}
 
-    {requested.length > 0 && selectedNode == null && <div className="community-details community-glass" role="status"><p>The linked channel is unavailable in this map. Find another channel or use Fit map to reset.</p></div>}
+    {requested.length > 0 && selectedNode == null && <div className="community-details community-glass" role="status"><p>That channel isn’t on this map. Search for another one.</p></div>}
     {selectedNode != null && <ChannelDetails key={selectedNode.id} node={selectedNode} connections={connections} sort={connectionSort} onSort={setConnectionSort}
       period={`${formatDay(map.windowStart.slice(0, 10))} to ${formatDay(reportingEnd)}`}
       communitySize={communities.find(item => item.id === selectedNode.community)?.nodes.length ?? 0}
@@ -464,22 +462,10 @@ export function CommunityExplorer({ packed, canLookupChatter = false }: { packed
     </div>
     {helpOpen && <section id="community-explanation" className="community-explanation community-glass" aria-labelledby="community-help-title">
       <div className="community-panel-heading"><h2 id="community-help-title">Reading the map</h2><button className="community-icon-button" aria-label="Close explanation" onClick={dismiss}>×</button></div>
-      <p><strong>Each dot is a channel.</strong> Larger dots have more people observed in chat. Lines connect channels with shared people, and colors show detected communities.</p>
-      <p>These are recorded chat communities, not all viewers or followers. Position is not geographic, and connections do not establish friendship or affiliation.</p>
-      <p>People qualify after 3 messages in a channel{map.coverage.presence != null ? ", or presence on at least two dates at least six hours apart" : ""}. Channels need {thresholds.channelPeople} qualifying people; connections need {thresholds.sharedPeople} shared people. Each channel keeps its 10 strongest connections; a connection is shown when either endpoint keeps it.</p>
-      <p>Channel names appear wherever they fit without overlapping. Zooming opens more space; off-screen channels do not limit the number of names. Selecting a channel prioritizes its connections without hiding other names.</p>
-      <p>Optional category areas mark the central half of the largest locally connected core in each community, with at least four channels. Core channels must each connect to at least three others in the core; sparse channels and distant branches do not enlarge the circles. Communities without a core have no circle. These are visual guides, not exact membership boundaries. Area labels summarize recorded streaming categories for the channels used to draw each circle. A channel mainly streams a category when it accounts for at least 60% of its known category time. “Mostly” requires 60% of channels with category information to share that main category. Mixed categories can reflect variety streamers or different interests within a community; categories do not prove why people move between channels.</p>
-      <p>The gray outer ring contains channels with no retained connections. They meet the {thresholds.channelPeople}-person threshold, but no other qualifying channel shares at least {thresholds.sharedPeople} qualifying people with them. Their position is only a way to keep them visible. Map options can hide them. Sparse channels have one or two retained connections and are hidden initially when denser groups exist; they still have a community. Search and chatter highlights can reveal hidden channels.</p>
-      {map.coverage.presence != null && <>
-        <p>Repeated presence includes people who do not write messages. It contributes one-quarter of the connection weight of messages. People seen through both sources count once.</p>
-        <p>Chat presence does not prove someone watched the video. JOIN/PART coverage is incomplete, especially in rooms above 1,000 users. Missing observations do not mean someone was absent. Accounts observed across more than 50 channels contribute through messages only.</p>
-        <p>Presence was recorded in {formatCount(map.coverage.presence.observedChannels)} channels; {formatCount(map.coverage.presence.presenceOnlyMemberships)} qualifying person–channel connections came from presence alone. Individual identities are never included in this map.</p>
-        {map.coverage.presence.unresolvedEvents > 0 && <p>Some older presence observations could not be linked reliably to an account and were excluded.</p>}
-      </>}
-      <dl><dt>Reporting window</dt><dd>{formatDay(map.windowStart.slice(0, 10))} to {formatDay(reportingEnd)}</dd><dt>Last built</dt><dd>{formatDateTime(map.generatedAt)}, updated every night</dd>
-        <dt>Qualifying observations</dt><dd>{formatDateTime(map.coverage.firstObservedAt)} to {formatDateTime(map.coverage.lastObservedAt)}</dd></dl>
-      {map.coverage.unknownSource > 0 && <p>Some historical messages could not be verified as original channel messages and were excluded.</p>}
-      <p>Scroll or pinch to zoom. Drag to pan. With the map focused, use arrow keys to pan, + / − to zoom, Home to reset, or / to search. Escape closes panels.</p>
+      <p><strong>Each dot is a channel.</strong> Bigger dots have more people in chat. Lines connect channels that share people, and colors show communities.</p>
+      <p>People count after 3 messages in a channel{map.coverage.presence != null ? ", or after being in chat on two different days" : ""}. Channels need {thresholds.channelPeople} people to appear and {thresholds.sharedPeople} shared people to connect. The gray outer ring holds channels without connections.</p>
+      <dl><dt>Period</dt><dd>{formatDay(map.windowStart.slice(0, 10))} to {formatDay(reportingEnd)}</dd><dt>Last built</dt><dd>{formatDateTime(map.generatedAt)}, updated every night</dd></dl>
+      <p>Keyboard: arrow keys to move, + and − to zoom, Home to reset, / to search.</p>
     </section>}
     <p id="community-gesture-help" className="sr-only">Scroll or pinch to zoom. Drag or use arrow keys to pan. Plus and minus zoom; Home resets the map. Use Search channels to select a channel with the keyboard. Escape closes panels.</p>
   </div>;

@@ -12,15 +12,15 @@ afterEach(() => {
 describe("public page categories", () => {
   it.each([
     ["/", "/"], ["/channels", "/channels"], ["/communities", "/communities"],
-    ["/channels/Example_2", "/channels/:login"], ["/channels/bob/streams", "/channels/:login/streams"],
-    ["/channels/abc/data", "/channels/:login/data"], ["/streams/12345", "/streams/:id"],
+    ["/channels/Example_2", "/channels/:login"], ["/live", "/live"],
+    ["/games", "/games"], ["/games/509658", "/games/:id"], ["/analytics", "/analytics"], ["/streams/12345", "/streams/:id"],
     ["/streams/456/events", "/streams/:id/events"]
   ])("normalizes %s", (path, expected) => {
     expect(publicPage(path)).toBe(expected);
   });
 
   it.each(["/me", "/privacy", "/internal/messages", "/chatters/bob", "/streams/123/chat",
-    "/streams/123/data", "/channels/abc%2Fdata", "/channels?q=name", "/streams/not-an-id", "/unknown"])(
+    "/streams/123/data", "/channels/abc%2Fdata", "/channels?q=name", "/streams/not-an-id", "/games/chess", "/channels/bob/streams", "/unknown"])(
     "ignores %s", path => expect(publicPage(path)).toBeUndefined()
   );
 });

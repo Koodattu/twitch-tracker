@@ -2,11 +2,13 @@ export const website = "twitchtracker.koodattu.dev";
 
 const pages = [
   [/^\/$/, "/"],
+  [/^\/live$/, "/live"],
+  [/^\/games$/, "/games"],
+  [/^\/games\/[0-9]{1,20}$/, "/games/:id"],
+  [/^\/analytics$/, "/analytics"],
   [/^\/channels$/, "/channels"],
   [/^\/communities$/, "/communities"],
   [/^\/channels\/[a-zA-Z0-9_]{1,25}$/, "/channels/:login"],
-  [/^\/channels\/[a-zA-Z0-9_]{1,25}\/streams$/, "/channels/:login/streams"],
-  [/^\/channels\/[a-zA-Z0-9_]{1,25}\/data$/, "/channels/:login/data"],
   [/^\/streams\/[0-9]{1,20}$/, "/streams/:id"],
   [/^\/streams\/[0-9]{1,20}\/events$/, "/streams/:id/events"]
 ] as const;

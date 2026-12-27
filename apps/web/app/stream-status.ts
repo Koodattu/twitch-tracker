@@ -24,10 +24,10 @@ export function summarizeLiveObservations(streams: LiveStreamSummary[], now: Dat
 
 /** Categories of recently seen streams, largest known audience first. */
 export function summarizeLiveCategories(streams: LiveStreamSummary[], now: Date) {
-  const categories = new Map<string, { name: string; streamCount: number; viewerCount: number | null }>();
+  const categories = new Map<string, { id: string | null; name: string; streamCount: number; viewerCount: number | null }>();
   for (const stream of streams) {
     if (stream.categoryName == null || !isRecentObservation(stream.lastSeenLiveAt, now)) continue;
-    const category = categories.get(stream.categoryName) ?? { name: stream.categoryName, streamCount: 0, viewerCount: null };
+    const category = categories.get(stream.categoryName) ?? { id: stream.categoryId || null, name: stream.categoryName, streamCount: 0, viewerCount: null };
     category.streamCount += 1;
     if (stream.viewerCount != null && isRecentObservation(stream.viewerObservedAt, now)) {
       category.viewerCount = (category.viewerCount ?? 0) + stream.viewerCount;

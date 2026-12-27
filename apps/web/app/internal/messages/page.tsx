@@ -73,11 +73,11 @@ export default async function MessageArchivePage({ searchParams }: { searchParam
 
           <section className="panel">
             <div className="panel-header">
-              <div className="panel-heading"><h2>{archive.query === "" ? "All captured messages" : `Results for “${archive.query}”`}</h2><p>Newest captures first</p></div>
+              <div className="panel-heading"><h2>{archive.query === "" ? "All captured messages" : `Results for “${archive.query}”`}</h2></div>
               <StatusPill>{formatCount(archive.pagination.totalMatches)} matches</StatusPill>
             </div>
             {archive.messages.length === 0 ? (
-              <EmptyState title="No matching messages" description="Try a different chatter, channel, stream, or message search." />
+              <EmptyState title="No matching messages" />
             ) : (
               <div className="table-scroll" role="region" aria-label="Captured message archive" tabIndex={0}>
                 <table className="table">
@@ -134,7 +134,6 @@ export default async function MessageArchivePage({ searchParams }: { searchParam
             </div>
           </section>
 
-          <p className="data-note">This archive includes only messages the tracker captured while a chat assignment was active. Retention, redaction, privacy deletion, missing hydration, and unmatched stream timing can leave text or context absent.</p>
         </>
       )}
     </>

@@ -11,6 +11,8 @@ const port = Number(process.env.PORT ?? 4000);
 
 const server = serve({ fetch: app.fetch, port }, (info) => {
   console.log(JSON.stringify({ level: "info", message: "api listening", port: info.port }));
+  // Weeks of statistics take several seconds to read, so start before the first visitor asks.
+  void app.request("/api/insights");
 });
 
 let shutdownPromise: Promise<void> | null = null;

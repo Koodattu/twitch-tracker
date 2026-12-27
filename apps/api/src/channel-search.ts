@@ -9,7 +9,7 @@ type ChannelName = { id: string; login: string; displayName: string };
 
 type ChannelSearchRow = {
   twitchUserId: string; login: string; displayName: string | null; profileImageUrl: string | null;
-  latestStreamId: string; latestTitle: string | null; latestCategoryName: string | null;
+  latestStreamId: string; latestTitle: string | null; latestCategoryId: string | null; latestCategoryName: string | null;
   startedAt: string; endedAt: string | null; lastSeenLiveAt: string;
 };
 
@@ -73,7 +73,7 @@ export function createChannelSearch(db: DbClient) {
           select broadcaster_user_id from stream_sessions where ${eligible} and (${matches("latest_title", "latest_category_name")})
         )
         select u.twitch_user_id as "twitchUserId", u.login, u.display_name as "displayName", u.profile_image_url as "profileImageUrl",
-          l.twitch_stream_id as "latestStreamId", l.latest_title as "latestTitle", l.latest_category_name as "latestCategoryName",
+          l.twitch_stream_id as "latestStreamId", l.latest_title as "latestTitle", l.latest_category_id as "latestCategoryId", l.latest_category_name as "latestCategoryName",
           l.started_at as "startedAt", l.ended_at as "endedAt", l.last_seen_live_at as "lastSeenLiveAt"
         from candidates c
         cross join lateral (

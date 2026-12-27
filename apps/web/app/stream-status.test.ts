@@ -7,7 +7,7 @@ const recent = "2026-10-06T11:58:00Z";
 const old = "2026-10-06T09:00:00Z";
 const stream = (overrides: Partial<LiveStreamSummary> = {}): LiveStreamSummary => ({
   streamId: "test", broadcasterId: "channel", broadcasterLogin: "channel", broadcasterDisplayName: null,
-  broadcasterProfileImageUrl: null, title: null, categoryName: null, language: "fi", finnishMatchReason: "language",
+  broadcasterProfileImageUrl: null, title: null, categoryId: null, categoryName: null, language: "fi", finnishMatchReason: "language",
   viewerCount: 100, viewerObservedAt: recent, thumbnailUrl: null, startedAt: old, firstSeenAt: old,
   lastSeenLiveAt: recent, chatAssignmentStatus: "joined", isChatTracked: true, ...overrides
 });
@@ -54,13 +54,13 @@ it("ranks fresh samples before stale counts and unconfirmed streams last", () =>
 
 it("totals categories from recent streams only and keeps missing viewer samples unknown", () => {
   const result = summarizeLiveCategories([
-    stream({ categoryName: "Chess", viewerCount: 10 }), stream({ categoryName: "Chess", viewerCount: 5 }),
+    stream({ categoryId: "1", categoryName: "Chess", viewerCount: 10 }), stream({ categoryName: "Chess", viewerCount: 5 }),
     stream({ categoryName: "Art", viewerCount: 40 }), stream({ categoryName: "Art", viewerCount: 900, viewerObservedAt: old }),
     stream({ categoryName: "Music", viewerCount: null, viewerObservedAt: null }), stream({ categoryName: "Zero", viewerCount: 0 }),
     stream({ categoryName: "Old", lastSeenLiveAt: old }), stream({ categoryName: null })
   ], now);
   expect(result).toEqual([
-    { name: "Art", streamCount: 2, viewerCount: 40 }, { name: "Chess", streamCount: 2, viewerCount: 15 },
-    { name: "Zero", streamCount: 1, viewerCount: 0 }, { name: "Music", streamCount: 1, viewerCount: null }
+    { id: null, name: "Art", streamCount: 2, viewerCount: 40 }, { id: "1", name: "Chess", streamCount: 2, viewerCount: 15 },
+    { id: null, name: "Zero", streamCount: 1, viewerCount: 0 }, { id: null, name: "Music", streamCount: 1, viewerCount: null }
   ]);
 });

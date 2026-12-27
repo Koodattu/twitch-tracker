@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Suspense } from "react";
 import "./globals.css";
+import "./insights.css";
 import { getViewer } from "./api-client";
 import { AppHeader } from "./navigation";
 import { WebsiteVisits } from "./website-visits";
@@ -10,14 +11,14 @@ export const metadata: Metadata = {
     default: "Twitch Tracker",
     template: "%s · Twitch Tracker"
   },
-  description: "Live Finnish Twitch stream, channel, and chat activity analytics."
+  description: "Live Finnish Twitch streams, games and channels, and the best times to stream."
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#0b0d13"
+  themeColor: "#080b14"
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -29,7 +30,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <ViewerHeader />
         </Suspense>
         <main className="shell" id="main-content">{children}</main>
-        <footer className="site-footer"><a href="/privacy">Website privacy</a></footer>
+        <footer className="site-footer"><a href="/me">Your Twitch data</a><a href="/privacy">Website privacy</a></footer>
       </body>
     </html>
   );

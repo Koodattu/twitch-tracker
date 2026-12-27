@@ -13,9 +13,9 @@ export default function NotFoundPage() {
         <span className="empty-mark" aria-hidden="true">·</span>
         <div>
           <h1 className="error-title">Page not found</h1>
-          <p>The requested page does not exist or is no longer available.</p>
+          
         </div>
-        <div className="empty-action"><Link className="button" href="/">Return to live streams</Link></div>
+        <div className="empty-action"><Link className="button" href="/">Go to the front page</Link></div>
       </div>
     </section>
   );

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense } from "react";
 import { ChannelSearch, HeaderSearch } from "./channel-search";
-import { Avatar } from "./ui";
+import { AccountMenu } from "./account-menu";
 
 export type NavigationViewer = null | {
   login: string | null;
@@ -15,19 +15,12 @@ export type NavigationViewer = null | {
 
 export function AppHeader({ viewer, authConfigured, loading = false }: { viewer: NavigationViewer; authConfigured: boolean; loading?: boolean }) {
   const pathname = usePathname();
-  const viewerName = viewer?.displayName ?? viewer?.login ?? "Twitch user";
   const links = [
-    { href: "/", label: "Streams" },
+    { href: "/live", label: "Live" },
+    { href: "/games", label: "Games" },
     { href: "/channels", label: "Channels" },
-    { href: "/communities", label: "Communities" },
-    { href: "/me", label: viewer == null ? "My data" : "My activity" },
-    ...(viewer?.isAdmin === true
-      ? [
-          { href: "/internal/messages", label: "Messages" },
-          { href: "/internal/ingestion", label: "Ingestion" },
-          { href: "/internal/bot-accounts", label: "Bots" }
-        ]
-      : [])
+    { href: "/analytics", label: "Analytics" },
+    { href: "/communities", label: "Communities" }
   ];
 
   return (
@@ -40,7 +33,7 @@ export function AppHeader({ viewer, authConfigured, loading = false }: { viewer:
 
         <nav className="nav" aria-label="Primary navigation">
           {links.map((link) => {
-            const isActive = link.href === "/" ? pathname === "/" || pathname.startsWith("/streams/") : pathname.startsWith(link.href);
+            const isActive = pathname.startsWith(link.href) || (link.href === "/live" && pathname.startsWith("/streams/"));
             return (
               <Link className={isActive ? "nav-link nav-link-active" : "nav-link"} href={link.href} key={link.href} aria-current={isActive ? "page" : undefined}>
                 {link.label}
@@ -59,10 +52,7 @@ export function AppHeader({ viewer, authConfigured, loading = false }: { viewer:
               <a className="button button-secondary" href="/api/auth/twitch/start" aria-label="Log in with Twitch">Log in</a>
             ) : null
           ) : (
-            <Link className="account-link" href="/me" aria-label={`Open account for ${viewerName}`}>
-              <Avatar name={viewerName} src={viewer.profileImageUrl} size="small" />
-              <span className="account-name">{viewerName}</span>
-            </Link>
+            <AccountMenu viewer={viewer} />
           )}
         </div>
       </div>

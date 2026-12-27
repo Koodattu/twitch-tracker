@@ -48,7 +48,9 @@ import { HTTPException } from "hono/http-exception";
 import { routePath } from "hono/route";
 import type { MiddlewareHandler } from "hono";
 import { z } from "zod";
+import { createCategoryArt } from "./category-art.js";
 import { createChannelSearch } from "./channel-search.js";
+import { createInsights } from "./insights.js";
 import { createVodThumbnailLookup } from "./vod-thumbnails.js";
 import { getStreamDetail, getStreamOverview, streamDetailQuerySchema } from "./stream-detail.js";
 import { channelDetailQuerySchema, channelOverviewQuerySchema, getChannelDetail, getChannelOverview } from "./channel-detail.js";
@@ -73,6 +75,7 @@ type CreateApiAppInput = {
 
 const loginParamSchema = z.object({ login: z.string().min(1).max(100) });
 const streamParamSchema = z.object({ streamId: z.string().min(1).max(100) });
+const categoryParamSchema = z.object({ categoryId: z.string().regex(/^\d{1,20}$/) });
 const privacyRequestParamSchema = z.object({ requestId: z.string().uuid() });
 const botChannelBlockParamSchema = z.object({
   botAccountId: z.string().uuid(),
@@ -227,6 +230,8 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
   const app = new Hono<ApiBindings>();
   const getVodThumbnail = createVodThumbnailLookup(config);
   const channelSearch = createChannelSearch(db);
+  const insights = createInsights(db);
+  const getCategoryArt = createCategoryArt();
 
   app.onError((error, c) => {
     if (error instanceof z.ZodError) {
@@ -298,6 +303,28 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
     return c.json({ data: await getCommunityBuildStatus(c.get("db")) }, 202);
   });
 
+  app.get("/api/insights", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const data = await insights.getSceneInsights();
+    return data == null
+      ? c.json({ error: { code: "not_ready", message: "Statistics are being prepared." } }, 503)
+      : c.json({ data });
+  });
+
+  app.get("/api/categories/:categoryId", async (c) => {
+    const { categoryId } = categoryParamSchema.parse(c.req.param());
+    c.header("Cache-Control", "no-store");
+    const data = await insights.getCategoryInsights(categoryId);
+    return data == null ? c.json({ error: { code: "not_found", message: "Category not found." } }, 404) : c.json({ data });
+  });
+
+  app.get("/api/categories/:categoryId/art", async (c) => {
+    const { categoryId } = categoryParamSchema.parse(c.req.param());
+    const url = await getCategoryArt(categoryId, c.req.query("size") === "large" ? "large" : "small");
+    c.header("Cache-Control", `public, max-age=${url == null ? 600 : 86_400}`);
+    return url == null ? c.body(null, 204) : c.redirect(url);
+  });
+
   app.get("/api/streams/live", async (c) => {
     const db = c.get("db");
     const canSeeSuppressed = await hasAdminAccess(c);
@@ -333,6 +360,7 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
         broadcasterDisplayName: twitchUsers.displayName,
         broadcasterProfileImageUrl: twitchUsers.profileImageUrl,
         title: streamSessions.latestTitle,
+        categoryId: streamSessions.latestCategoryId,
         categoryName: streamSessions.latestCategoryName,
         language: streamSessions.language,
         finnishMatchReason: streamSessions.finnishMatchReason,
@@ -393,6 +421,7 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
         broadcasterDisplayName: twitchUsers.displayName,
         broadcasterProfileImageUrl: twitchUsers.profileImageUrl,
         title: streamSessions.latestTitle,
+        categoryId: streamSessions.latestCategoryId,
         categoryName: streamSessions.latestCategoryName,
         finnishMatchReason: streamSessions.finnishMatchReason,
         startedAt: streamSessions.startedAt,
@@ -678,6 +707,7 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
       broadcasterUserId: streamSessions.broadcasterUserId,
       latestStreamId: streamSessions.twitchStreamId,
       latestTitle: streamSessions.latestTitle,
+      latestCategoryId: streamSessions.latestCategoryId,
       latestCategoryName: streamSessions.latestCategoryName,
       startedAt: streamSessions.startedAt,
       endedAt: streamSessions.endedAt,
@@ -709,7 +739,7 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
       twitchUserId: twitchUsers.twitchUserId, login: twitchUsers.login,
       displayName: twitchUsers.displayName, profileImageUrl: twitchUsers.profileImageUrl,
       latestStreamId: latest.latestStreamId, latestTitle: latest.latestTitle,
-      latestCategoryName: latest.latestCategoryName, startedAt: latest.startedAt, endedAt: latest.endedAt,
+      latestCategoryId: latest.latestCategoryId, latestCategoryName: latest.latestCategoryName, startedAt: latest.startedAt, endedAt: latest.endedAt,
       lastSeenLiveAt: latest.lastSeenLiveAt
     }).from(latest)
       .innerJoin(twitchUsers, eq(latest.broadcasterUserId, twitchUsers.twitchUserId))
@@ -752,7 +782,7 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
     return c.json({ data: row.user });
   });
 
-  for (const kind of ["overview", "sessions", "daily", "observations", "buckets"] as const) {
+  for (const kind of ["overview", "insights", "sessions", "daily", "observations", "buckets"] as const) {
     app.get(`/api/channels/:login/${kind}`, async (c) => {
       const params = loginParamSchema.parse(c.req.param());
       const query = channelDetailQuerySchema.safeParse(c.req.query());
@@ -776,6 +806,7 @@ export const createApiApp = ({ config, db }: CreateApiAppInput) => {
       const maxGapSeconds = Math.max(config.DISCOVERY_INTERVAL_MS, config.KNOWN_CHANNEL_DISCOVERY_INTERVAL_MS) * 2 / 1000;
       const data = kind === "overview"
         ? await getChannelOverview(c.get("db"), channel.twitchUserId, maxGapSeconds, period.data)
+        : kind === "insights" ? await insights.getChannelInsights(channel.twitchUserId)
         : await getChannelDetail(c.get("db"), channel.twitchUserId, kind, maxGapSeconds, query.data.page, query.data.day);
       return c.json({ data });
     });

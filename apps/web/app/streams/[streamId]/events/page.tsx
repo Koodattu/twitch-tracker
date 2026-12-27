@@ -29,12 +29,11 @@ export default async function StreamEventsPage({ params, searchParams }: { param
       <Link className="button button-secondary" href={clearHref} prefetch={false}>All events</Link>
     </form>
     <section className="panel">
-    <div className="panel-header"><div className="panel-heading"><h2>Events and raids</h2><p>Newest first</p></div></div>
+    <div className="panel-header"><div className="panel-heading"><h2>Events and raids</h2></div></div>
     {invalid ? <EmptyState title="Check the time range" description="The end must be after the start." /> : events == null ? <DetailUnavailable /> : <>
-      {events.items.length === 0 && (filters.from || filters.to) ? <EmptyState title="No events in this range" description="No retained channel events or raids match these times. Try a wider range or return to all events." action={<Link className="button button-secondary" href={clearHref} prefetch={false}>Show all events</Link>} /> : <EventTimeline events={events.items} />}
+      {events.items.length === 0 && (filters.from || filters.to) ? <EmptyState title="No events at this time" action={<Link className="button button-secondary" href={clearHref} prefetch={false}>Show all events</Link>} /> : <EventTimeline events={events.items} />}
       <DetailPagination page={events.page} hasMore={events.hasMore} pathname={pathname} filters={{ ...filters, ...Object.fromEntries(view) }} />
     </>}
     </section>
-    <p className="data-note">Times are Finnish time. Events occurring near an audience change do not establish its cause.</p>
   </>;
 }

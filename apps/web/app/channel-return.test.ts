@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { channelStreamHref, readChannelReturn } from "./channel-return";
 import { readStreamView, readTimeRange, streamIntervalQuery, streamViewParams, streamViewQuery } from "./streams/[streamId]/stream-view";
 
-const destination = "/channels/channel/streams?days=7&end=2026-09-30&measure=messages&day=2026-09-29&page=2";
+const destination = "/channels/channel?days=7&end=2026-09-30&measure=messages&day=2026-09-29&streams=2026-09-28&page=2";
 
 describe("channel reporting return path", () => {
   it("retains the reporting scope and page through stream entry, inspection, events and server filters", () => {
@@ -16,7 +16,7 @@ describe("channel reporting return path", () => {
     const range = readTimeRange(Object.fromEntries(interval));
     expect([range.query.get("from"), range.query.get("to")]).toEqual(["2026-09-29T10:00:00.000Z", "2026-09-29T10:05:00.000Z"]);
     expect(streamViewParams(Object.fromEntries(interval)).get("returnTo")).toBe(destination);
-    expect(readChannelReturn(destination)).toEqual({ href: destination, login: "channel", label: "Back to stream history" });
+    expect(readChannelReturn(destination)).toEqual({ href: destination, login: "channel" });
   });
   it("reads typed filter times as Finnish time and refuses impossible ranges", () => {
     expect(readTimeRange({ from: "2026-12-26T00:30" })).toMatchObject({ invalid: false, filters: { from: "2026-12-26T00:30", to: "" } });
@@ -26,16 +26,16 @@ describe("channel reporting return path", () => {
       expect(readTimeRange(search).invalid).toBe(true);
     }
   });
-  it("keeps normal deep links working and canonicalizes an overview return", () => {
+  it("keeps normal deep links working and canonicalizes a channel return", () => {
     expect(readStreamView(new URLSearchParams()).returnTo).toBeUndefined();
     expect(readChannelReturn("/channels/channel?days=30&measure=viewers&tracking=unrelated#chart")).toEqual({
-      href: "/channels/channel", login: "channel", label: "Back to channel overview"
+      href: "/channels/channel", login: "channel"
     });
   });
   it.each([
     "https://example.com/channels/channel", "//example.com/channels/channel", "javascript:alert(1)",
-    "/channels/../../internal/messages", "/channels/channel/chat", "/channels/channel/streams?page=0",
-    "/channels/channel/streams?page=100001", "/channels/channel/streams?page=2&page=3",
+    "/channels/../../internal/messages", "/channels/channel/chat", "/channels/channel/streams", "/channels/channel?page=0",
+    "/channels/channel?page=100001", "/channels/channel?page=2&page=3", "/channels/channel?streams=yesterday",
     "/channels/channel?days=7&days=90", "/channels/channel?end=2026-02-31", "/channels/" + "a".repeat(501)
   ])("rejects an invalid return destination: %s", (value) => {
     expect(readChannelReturn(value, "2026-10-06")).toBeNull();

@@ -28,20 +28,19 @@ export default async function StreamChatPage({ params, searchParams }: { params:
     <form className="stream-filters" action={pathname} method="get">
       {[...inspection].map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
       <label>Chatter login<input className="search-input" name="chatter" defaultValue={filters.chatter} maxLength={100} placeholder="Any chatter" /></label>
-      <label>Captured from<input className="search-input" type="datetime-local" name="from" defaultValue={filters.from} /></label>
-      <label>Captured before<input className="search-input" type="datetime-local" name="to" defaultValue={filters.to} /></label>
+      <label>From<input className="search-input" type="datetime-local" name="from" defaultValue={filters.from} /></label>
+      <label>Before<input className="search-input" type="datetime-local" name="to" defaultValue={filters.to} /></label>
       <button className="button" type="submit">Filter chat</button><Link className="button button-secondary" href={inspection.size === 0 ? pathname : `${pathname}?${inspection}`} prefetch={false}>Clear</Link>
     </form>
     <section className="panel">
-      <div className="panel-header"><div className="panel-heading"><h2>Captured messages</h2><p>Newest captured messages first</p></div><StatusPill tone="accent">Private detail</StatusPill></div>
+      <div className="panel-header"><div className="panel-heading"><h2>Messages</h2></div><StatusPill tone="accent">Private detail</StatusPill></div>
       {invalidTime ? <EmptyState title="Check the time range" description="The end must be after the start." /> : messages == null ? <DetailUnavailable privateData /> : <>
-        {messages.items.length === 0 ? <EmptyState title="No matching messages" description="No retained messages match this page and these filters." /> : <div className="message-list">{messages.items.map((message) => <article className="message-item" key={message.messageId}>
+        {messages.items.length === 0 ? <EmptyState title="No matching messages" /> : <div className="message-list">{messages.items.map((message) => <article className="message-item" key={message.messageId}>
           <div className="message-meta"><strong>{message.chatterLogin == null ? "Unknown chatter" : <Link href={`/chatters/${message.chatterLogin}`} prefetch={false}>{message.chatterDisplayName ?? message.chatterLogin}</Link>}</strong><time dateTime={message.sentAt ?? message.receivedAt}>{formatDateTime(message.sentAt ?? message.receivedAt)}</time><span>{formatStatus(message.source)} · {formatStatus(message.messageType)}</span></div>
           <p className="message-body">{message.rawText ?? "Message text has been redacted."}</p>
         </article>)}</div>}
         <DetailPagination page={messages.page} hasMore={messages.hasMore} pathname={pathname} filters={{ ...filters, ...Object.fromEntries(inspection) }} />
       </>}
     </section>
-    <p className="data-note">Messages are available only where chat was captured and records are still retained. Times are Finnish time. Filters use capture time; messages show send time when available.</p>
   </>;
 }
